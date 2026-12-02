@@ -1,0 +1,79 @@
+name: Build and release WhiteChat
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: WhiteChat version
+        required: true
+        default: '0.4.1'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version || '0.4.1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Save Java 8 location
+        run: echo "JAVA8_BIN=$JAVA_HOME/bin/java" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Fetch build dependencies
+        shell: bash
+        run: |
+          mkdir -p dependencies
+          curl --fail --silent --show-error --location --retry 3 'https://maven.minecraftforge.net/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-universal.jar' -o dependencies/forge.jar
+          curl --fail --silent --show-error --location --retry 3 'https://cdn.modrinth.com/data/ghjoiQAl/versions/SeOh2lEZ/%2Bunimixins-all-1.7.10-0.3.1.jar' -o dependencies/unimixins.jar
+          curl --fail --silent --show-error --location --retry 3 'https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.jar' -o dependencies/jna.jar
+          curl --fail --silent --show-error --location --retry 3 'https://piston-data.mojang.com/v1/objects/e80d9b3bf5085002218d4be59e668bac718abbc6/client.jar' -o dependencies/minecraft.jar
+          sha256sum --check <<'CHECKSUMS'
+          00d1ca02192c7efb87da95552ebf247021f1e1d642f86d0a03076314def11529  dependencies/forge.jar
+          ad0ea4f92daf7bf7ec5c10e16258425e47929126954aea5d80df69ce26cd7318  dependencies/unimixins.jar
+          b3a9408e7c51e08ef0e3bfcc08f443f6ec0f6191ba8cd7c18d53d2b22e5bdbc0  dependencies/jna.jar
+          CHECKSUMS
+          echo 'e80d9b3bf5085002218d4be59e668bac718abbc6  dependencies/minecraft.jar' | sha1sum --check
+      - name: Build and test
+        shell: bash
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python3 client/build.py --forge dependencies/forge.jar --unimixins dependencies/unimixins.jar --jna dependencies/jna.jar --minecraft dependencies/minecraft.jar --java8 "$JAVA8_BIN" --output "client/build/WhiteChat-1.7.10-$VERSION.jar"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="v$VERSION"
+          asset="WhiteChat-1.7.10-$VERSION.jar"
+          old_asset="we-chat-suggestions-1.7.10-$VERSION.jar"
+          if release=$(gh release view "$tag" --json assets); then
+            if jq -e --arg name "$asset" 'any(.assets[]; .name == $name)' <<< "$release" > /dev/null; then
+              echo "$tag already has $asset"
+              exit 0
+            fi
+            asset_id=$(jq -er --arg name "$old_asset" '.assets[] | select(.name == $name) | .apiUrl | split("/") | last' <<< "$release")
+            [[ "$asset_id" =~ ^[0-9]+$ ]]
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -f "name=$asset" --jq .name
+            exit 0
+          fi
+          gh release create "$tag" "client/build/WhiteChat-1.7.10-$VERSION.jar" \
+            --target "$GITHUB_SHA" --title "WhiteChat $VERSION" \
+            --notes 'Minecraft 1.7.10 Forge client mod for command completion and Windows Japanese IME input. Requires UniMixins. Replace any older WE Chat Suggestions or standalone Japanese Chat Input JAR.'
