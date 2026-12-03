@@ -23,12 +23,6 @@ Command autocompletion and Japanese IME support for Minecraft 1.7.10 Forge.
 
 コマンドの候補や使える引数は接続先によって変わります。WorldEditのブロック状態やフラグなどの拡張補完は、接続先のWorldEditの実装に依存します。
 
-## ライセンスについて
-
-本ModはMIT Licenseのもとで公開されています。
-
-著作権表示およびライセンス文を保持することを条件に、
-自由に利用・改変・再配布することができます。
 
 詳細は [LICENSE](./LICENSE) をご確認ください。
 
@@ -39,3 +33,9 @@ Command autocompletion and Japanese IME support for Minecraft 1.7.10 Forge.
 ## ライセンス
 
 WhiteChatのソースコードは [MITライセンス](LICENSE) で提供します。同梱のJNAには [JNAのライセンス](https://github.com/java-native-access/jna/blob/5.17.0/LICENSE) が適用されます。
+
+## 開発者の皆さまへ
+
+WhiteChatから着想を得てModを制作された場合は、README等に「WhiteChatから着想を得て制作しました」といった一文を添えていただけると幸いです。
+
+なお、これはMIT Licenseに基づく義務ではなく、開発者としてのお願いです。
