@@ -23,6 +23,15 @@ Command autocompletion and Japanese IME support for Minecraft 1.7.10 Forge.
 
 コマンドの候補や使える引数は接続先によって変わります。WorldEditのブロック状態やフラグなどの拡張補完は、接続先のWorldEditの実装に依存します。
 
+## ライセンスについて
+
+本ModはMIT Licenseのもとで公開されています。
+
+著作権表示およびライセンス文を保持することを条件に、
+自由に利用・改変・再配布することができます。
+
+詳細は [LICENSE](./LICENSE) をご確認ください。
+
 ## 使い方
 
 コマンド補完と日本語入力は、最新版のMinecraftと同じような感覚で使えます。
