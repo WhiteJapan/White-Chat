@@ -6,6 +6,9 @@ Command autocompletion and Japanese IME support for Minecraft 1.7.10 Forge.
 
 [最新版をダウンロード / Download](https://github.com/WhiteJapan/WhiteChat/releases/latest) · [不具合を報告 / Report an issue](https://github.com/WhiteJapan/WhiteChat/issues)
 
+https://github.com/user-attachments/assets/ec62a0f4-9e6d-444d-95e4-15b7a8880d76
+
+
 ## 主な機能
 
 - **コマンド補完** — `/` や `//` から始まるコマンドを入力すると、候補がチャット欄の上に表示されます。
