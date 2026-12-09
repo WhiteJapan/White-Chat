@@ -13,22 +13,28 @@ public final class ChatCompletionCore {
     private static final long TIMEOUT_MS = 3000;
     static final int VISIBLE_ROWS = 10;
     private static final int MAX_CANDIDATES = 4096;
-    private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_:/\\[\\]=.,!%#|+\\-]+");
+    private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_:/\\[\\]=.,!%#|+@*~\\-]+");
+    private static final Pattern CASE_SENSITIVE_PREFIX = Pattern.compile("/*[a-z0-9_]+");
     private static final Pattern CLIPBOARD_COMMAND = Pattern.compile("//(?:copy|cut|paste)\\s+.*");
 
     private Query current;
     private Query pending;
+    private boolean pendingBroad;
+    private boolean retryWithoutPrefix;
+    private boolean requestedWithoutPrefix;
     private long sentAt;
     private boolean sentBefore;
     private boolean requested;
     private boolean dismissed;
     private List<String> candidates = Collections.emptyList();
     private List<String> cachedCandidates = Collections.emptyList();
+    private List<String> contextCandidates = Collections.emptyList();
     private boolean waitingForMatches;
     private int selected;
     private int firstVisible;
     private Replacement applied;
     private boolean advanceOnTab;
+    private String unmatchedCommand;
 
     public void update(String text, int cursor, long now) {
         if (applied != null && applied.cursor == cursor && applied.text.equals(text)) {
@@ -45,13 +51,21 @@ public final class ChatCompletionCore {
         dismissed = false;
         advanceOnTab = false;
         if (!sameArgument) {
+            retryWithoutPrefix = false;
+            requestedWithoutPrefix = false;
+            contextCandidates = Collections.emptyList();
             clear();
+            if (next != null) {
+                show(localCandidates());
+            }
             return;
         }
-        List<String> matching = new ArrayList<>();
+        List<String> matching = contextMatches();
         for (String candidate : cachedCandidates) {
             if (candidate.toLowerCase(Locale.ROOT).startsWith(next.prefix)) {
-                matching.add(candidate);
+                if (!matching.contains(candidate)) {
+                    matching.add(candidate);
+                }
             }
         }
         waitingForMatches = matching.isEmpty() && !candidates.isEmpty();
@@ -79,9 +93,14 @@ public final class ChatCompletionCore {
         }
         requested = true;
         pending = current;
+        pendingBroad = retryWithoutPrefix || current.prefix.isEmpty();
+        if (pendingBroad) {
+            retryWithoutPrefix = false;
+            requestedWithoutPrefix = true;
+        }
         sentAt = now;
         sentBefore = true;
-        return current.text.substring(0, current.cursor);
+        return pendingBroad ? current.requestWithoutPrefix() : current.text.substring(0, current.cursor);
     }
 
     public boolean receive(String[] values) {
@@ -90,11 +109,12 @@ public final class ChatCompletionCore {
         if (replyFor == null) {
             return false;
         }
-        if (dismissed || applied != null || !same(replyFor, current)) {
+        boolean broad = pendingBroad;
+        if (dismissed || applied != null || !(broad ? Query.sameArgument(replyFor, current) : same(replyFor, current))) {
             return true;
         }
-        List<String> matches = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
+        List<String> matches = broad ? new ArrayList<>() : contextMatches();
+        Set<String> seen = new HashSet<>(matches);
         for (String value : values) {
             if (matches.size() == MAX_CANDIDATES) {
                 break;
@@ -106,10 +126,23 @@ public final class ChatCompletionCore {
                 value = (current.text.startsWith("//") ? "//" : "/") + value.replaceFirst("^/+", "");
             }
             if (value != null && value.length() > 0 && value.length() <= 100
-                    && value.toLowerCase(Locale.ROOT).startsWith(current.prefix)
+                    && (broad || value.toLowerCase(Locale.ROOT).startsWith(current.prefix))
                     && TOKEN.matcher(value).matches() && seen.add(value)) {
                 matches.add(value);
             }
+        }
+        if (broad) {
+            contextCandidates = matches;
+            matches = contextMatches();
+        } else if (matches.isEmpty() && !requestedWithoutPrefix
+                && CASE_SENSITIVE_PREFIX.matcher(current.prefix).matches()) {
+            // Some servers filter case-sensitively. Ask for this argument again without a prefix.
+            retryWithoutPrefix = true;
+            requested = false;
+            return true;
+        }
+        if (current.start == 0 && current.prefix.length() > (current.text.startsWith("//") ? 2 : 1)) {
+            unmatchedCommand = matches.isEmpty() ? current.prefix : null;
         }
         cachedCandidates = matches;
         waitingForMatches = false;
@@ -119,6 +152,34 @@ public final class ChatCompletionCore {
 
     public boolean isActive() {
         return current != null;
+    }
+
+    private List<String> localCandidates() {
+        List<String> suggestions = new ArrayList<>(
+                CommandSyntax.suggestions(current.text.substring(0, current.start), current.prefix));
+        if (!current.text.substring(current.end).trim().isEmpty()) {
+            suggestions.removeIf(candidate -> candidate.startsWith("~ "));
+        }
+        return suggestions;
+    }
+
+    private List<String> contextMatches() {
+        List<String> matches = localCandidates();
+        Set<String> seen = new HashSet<>(matches);
+        for (String candidate : contextCandidates) {
+            if (candidate.toLowerCase(Locale.ROOT).startsWith(current.prefix) && seen.add(candidate)) {
+                matches.add(candidate);
+            }
+        }
+        return matches;
+    }
+
+    public char[] syntaxColors(String text) {
+        int end = 0;
+        while (end < text.length() && !Character.isWhitespace(text.charAt(end))) {
+            end++;
+        }
+        return CommandSyntax.colors(text, text.substring(0, end).equalsIgnoreCase(unmatchedCommand));
     }
 
     public List<String> candidates() {
@@ -182,7 +243,8 @@ public final class ChatCompletionCore {
         String match = candidates.get(selected);
         int cursor = current.start + match.length();
         String suffix = current.text.substring(current.end);
-        if ((current.start == 0 || match.startsWith("-")) && suffix.isEmpty()) {
+        boolean relativeCoordinates = match.equals("~") || match.startsWith("~ ");
+        if ((current.start == 0 || match.startsWith("-") || relativeCoordinates) && suffix.isEmpty()) {
             suffix = " ";
             cursor++;
         }
@@ -200,7 +262,7 @@ public final class ChatCompletionCore {
         }
         update(text, cursor, now);
         // A namespace is an intermediate result. Let the next request fetch its blocks.
-        if (!match.endsWith(":") && !match.startsWith("/") && !match.startsWith("-")) {
+        if (!match.endsWith(":") && !match.startsWith("/") && !match.startsWith("-") && !relativeCoordinates) {
             dismiss();
         }
         return replacement;
@@ -250,6 +312,10 @@ public final class ChatCompletionCore {
             this.cursor = cursor;
             this.start = start;
             this.end = end;
+        }
+
+        private String requestWithoutPrefix() {
+            return start == 0 ? (text.startsWith("//") ? "//" : "/") : text.substring(0, start);
         }
 
         private static boolean sameArgument(Query previous, Query next) {

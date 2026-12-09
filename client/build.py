@@ -17,11 +17,20 @@ MIXIN_TARGETS = {
     "GuiChat": [
         "func_146406_a", "func_73863_a", "func_73869_a",
         "func_146405_a", "field_146415_a", "func_73864_a", "func_146274_d",
+        "func_146402_a", "field_146416_h", "func_73866_w_",
     ],
-    "GuiScreen": ["field_146294_l", "field_146295_m", "field_146289_q", "func_146272_n"],
-    "GuiTextField": ["func_146179_b", "func_146198_h", "func_146180_a", "func_146190_e", "field_146225_q"],
+    "GuiScreen": ["field_146294_l", "field_146295_m", "field_146289_q", "func_146272_n",
+                  "field_146292_n", "field_146297_k", "func_146276_q_", "func_73863_a",
+                  "func_73864_a", "func_146273_a", "func_73869_a", "func_146280_a"],
+    "GuiOptions": ["func_73866_w_", "func_146284_a"],
+    "GuiButton": ["field_146127_k", "field_146128_h", "field_146129_i", "field_146120_f", "field_146121_g"],
+    "GuiIngame": ["func_146158_b"],
+    "GuiNewChat": ["func_146238_c"],
+    "GuiTextField": ["func_146179_b", "func_146198_h", "func_146180_a", "func_146190_e", "field_146225_q",
+                     "func_146201_a", "func_146192_a", "func_146194_f", "func_146195_b", "func_146203_f"],
     "FontRenderer": ["func_78256_a", "func_78269_a", "func_78276_b"],
-    "Gui": ["func_73734_a"],
+    "Gui": ["func_73734_a", "func_73733_a"],
+    "net/minecraft/client/Minecraft": ["field_71456_v", "func_147108_a"],
 }
 
 
@@ -31,7 +40,7 @@ def verify_mappings(forge, minecraft):
         mappings = [line.split() for line in lzma.decompress(jar.read(path)).decode("utf-8").splitlines()]
     classes = {line[2]: line[1] for line in mappings if line[0] == "CL:"}
     for owner, members in MIXIN_TARGETS.items():
-        full_name = "net/minecraft/client/gui/" + owner
+        full_name = owner if "/" in owner else "net/minecraft/client/gui/" + owner
         name = classes[full_name]
         with ZipFile(minecraft) as jar:
             assert name + ".class" in jar.namelist(), full_name
@@ -57,7 +66,7 @@ def main():
     parser.add_argument("--jna", required=True, type=Path, help="JNA 5.17.0 JAR to bundle")
     parser.add_argument("--minecraft", type=Path, help="Verify reflected and injected methods against the client JAR")
     parser.add_argument("--java8", type=Path, help="Run the Java 8 client tests")
-    parser.add_argument("--output", type=Path, default=ROOT / "build/WhiteChat-1.7.10-0.4.1.jar")
+    parser.add_argument("--output", type=Path, default=ROOT / "build/WhiteChat-1.7.10-2.0.jar")
     args = parser.parse_args()
     target = args.output.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)

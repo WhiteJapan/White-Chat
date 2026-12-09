@@ -103,7 +103,112 @@ public final class ClientCheck {
         assert scroll.selected() == 0 && scroll.firstVisible() == 0;
         checkStableSuggestions();
         checkSlabSuggestions();
+        checkVanillaSyntax();
+        checkCommandHistory();
+        checkCaseInsensitiveCompletion();
+        assert WhiteChatSettings.parseColor("#315A65", 0) == 0xff315a65;
+        assert WhiteChatSettings.parseColor("#80315A65", 0) == 0x80315a65;
+        assert WhiteChatSettings.parseColor("#00315A65", 0) == 0x00315a65;
+        assert WhiteChatSettings.parseColor("oops", 17) == 17;
         System.out.println("Client completion and GUI bridge checks passed.");
+    }
+
+    private static void checkCaseInsensitiveCompletion() {
+        ChatCompletionCore state = new ChatCompletionCore();
+        String lower = "/rtm flys";
+        state.update(lower, lower.length(), 0);
+        assert state.request(0, false).equals(lower);
+        assert state.receive(new String[0]);
+        assert state.request(75, false).equals("/rtm ");
+        String mixed = "/rtm FLYsP";
+        state.update(mixed, mixed.length(), 80);
+        assert state.receive(new String[] {"flySpeed", "summon"});
+        assert state.candidates().equals(java.util.Collections.singletonList("flySpeed"));
+        assert state.inlineSuffix().equals("eed");
+        assert state.accept(81, false).text.equals("/rtm flySpeed");
+
+        ChatCompletionCore fromEmpty = new ChatCompletionCore();
+        fromEmpty.update("/rtm ", 5, 0);
+        assert fromEmpty.request(0, false).equals("/rtm ");
+        assert fromEmpty.receive(new String[] {"flySpeed", "summon"});
+        fromEmpty.update(lower, lower.length(), 20);
+        assert fromEmpty.candidates().contains("flySpeed");
+    }
+
+    private static void checkCommandHistory() {
+        java.util.List<String> history = java.util.Arrays.asList(
+                "old chat", "/say one", "other chat", "//wand", "recent chat");
+        assert ChatHistory.commandStep(history, 5, -1) == -2;
+        assert ChatHistory.commandStep(history, 3, -1) == -2;
+        assert ChatHistory.commandStep(history, 1, -1) == 0;
+        assert ChatHistory.commandStep(history, 1, 1) == 2;
+        assert ChatHistory.commandStep(history, 3, 1) == 2;
+        assert ChatHistory.commandStep(history, 5, 1) == 0;
+        assert ChatHistory.commandStep(java.util.Collections.singletonList("chat"), 1, -1) == 0;
+    }
+
+    private static void checkVanillaSyntax() {
+        ChatCompletionCore state = new ChatCompletionCore();
+        String input = "/setblock ";
+        state.update(input, input.length(), 0);
+        assert state.candidates().equals(java.util.Arrays.asList("~", "~ ~", "~ ~ ~"));
+        assert state.request(0, false).equals(input);
+        assert state.receive(new String[0]);
+        state.select(2);
+        assert state.accept(1, false).text.equals("/setblock ~ ~ ~ ");
+        String suffix = "/setblock ~ ~ ~ stone 0 ";
+        state.update(suffix, suffix.length(), 100);
+        assert state.candidates().containsAll(java.util.Arrays.asList("replace", "destroy", "keep"));
+        assert CommandSyntax.suggestions("/spawnpoint @p ", "~").isEmpty();
+        assert CommandSyntax.suggestions("/setworldspawn ", "~").isEmpty();
+        assert CommandSyntax.suggestions("/spreadplayers ", "~").isEmpty();
+        assert CommandSyntax.suggestions("/tp @p ", "").contains("~ ~ ~");
+        assert CommandSyntax.suggestions("/effect @p ", "c").contains("clear");
+        assert CommandSyntax.suggestions("/effect @p ", "2").contains("23");
+        assert CommandSyntax.suggestions("/effect @p 1 ", "").contains("30");
+        assert CommandSyntax.suggestions("/effect @p clear ", "").isEmpty();
+        assert CommandSyntax.suggestions("/enchant @p ", "6").contains("62");
+        assert CommandSyntax.suggestions("/save-all ", "f").contains("flush");
+        assert CommandSyntax.suggestions("/achievement give ", "*").contains("*");
+        assert CommandSyntax.suggestions("/scoreboard TEAMS OPTION red color ", "bl").contains("blue");
+        assert CommandSyntax.suggestions("/scoreboard teams option red color ", "bl").contains("blue");
+        assert CommandSyntax.suggestions("/fill ", "").isEmpty();
+
+        char[] placement = state.syntaxColors("/setblock ~ ~ nope stone");
+        assert placement[10] == 'b' && placement[12] == 'e' && placement[14] == 'c';
+        assert state.syntaxColors("/weather rai")[9] == 'b';
+        assert state.syntaxColors("/weather rai ")[9] == 'c';
+        assert state.syntaxColors("/weather RAIN")[9] == 'b';
+        checkLastArgumentColor("/effect @p 1 30 255", 'd');
+        checkLastArgumentColor("/effect @p 1 30 256", 'c');
+        checkLastArgumentColor("/effect @p 1 1000001", 'c');
+        checkLastArgumentColor("/effect @p minecraft:speed", 'c');
+        checkLastArgumentColor("/effect @p 1 30 0 true", 'c');
+        checkLastArgumentColor("/effect @e", 'c');
+        checkLastArgumentColor("/effect @a[r=10]", 'b');
+        checkLastArgumentColor("/spawnpoint @p 1 64 2", 'd');
+        checkLastArgumentColor("/setworldspawn ~", 'c');
+        checkLastArgumentColor("/give @p stone 65", 'c');
+        checkLastArgumentColor("/testforblock ~ ~ ~ stone -1", '6');
+        checkLastArgumentColor("/setblock ~ ~ ~ stone -1", 'c');
+        checkLastArgumentColor("/spreadplayers 0 0 5 10 1 @a", 'b');
+        checkLastArgumentColor("/xp -5L @p", 'e');
+        checkLastArgumentColor("/xp -5 @p", 'c');
+        state.update("/setblock ~ 64 2 stone", 11, 110);
+        assert state.candidates().equals(java.util.Collections.singletonList("~"));
+        assert state.syntaxColors("//copy [")[7] == 'b';
+        assert state.syntaxColors("/modcommand extra")[12] == 0;
+        state.update("//typo", 6, 1000);
+        state.request(1000, false);
+        state.receive(new String[0]);
+        assert state.request(1075, false).equals("//");
+        state.receive(new String[0]);
+        assert state.syntaxColors("//typo")[2] == 'c';
+        assert state.syntaxColors("//typo2")[2] == 0;
+    }
+
+    private static void checkLastArgumentColor(String text, char expected) {
+        assert CommandSyntax.colors(text, false)[text.lastIndexOf(' ') + 1] == expected : text;
     }
 
     private static void checkSlabSuggestions() {
@@ -142,6 +247,8 @@ public final class ClientCheck {
         assert state.waitingForMatches();
         assert state.request(925, false).equals("//set blazex");
         assert state.receive(new String[0]);
+        assert state.request(1000, false).equals("//set ");
+        assert state.receive(new String[] {"blaze_rod", "black_wool"});
         assert state.candidates().isEmpty();
     }
 

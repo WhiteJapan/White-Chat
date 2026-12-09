@@ -5,6 +5,7 @@ import java.lang.reflect.Method;
 
 public final class ChatBridge {
     private static final int ROW_HEIGHT = 12;
+    private static final ThreadLocal<Highlight> HIGHLIGHT = new ThreadLocal<>();
     private static final ClassValue<ChatBridge> ACCESS = new ClassValue<ChatBridge>() {
         @Override
         protected ChatBridge computeValue(Class<?> type) {
@@ -63,6 +64,58 @@ public final class ChatBridge {
         }
     }
 
+    public void drawInput(Object box, ChatCompletionCore state, Runnable draw) {
+        Highlight previous = HIGHLIGHT.get();
+        String text = (String) call(getText, box);
+        HIGHLIGHT.set(new Highlight(box, state.syntaxColors(text), (Integer) read(inputScroll, box),
+                (Integer) call(getCursor, box)));
+        try {
+            draw.run();
+        } finally {
+            if (previous == null) {
+                HIGHLIGHT.remove();
+            } else {
+                HIGHLIGHT.set(previous);
+            }
+        }
+    }
+
+    public static String colorInput(Object box, String visible, boolean afterCursor) {
+        Highlight highlight = HIGHLIGHT.get();
+        if (highlight == null || highlight.box != box) {
+            return visible;
+        }
+        int start = afterCursor ? highlight.cursor : highlight.scroll;
+        if (start < 0 || start + visible.length() > highlight.colors.length) {
+            return visible;
+        }
+        StringBuilder styled = new StringBuilder(visible.length());
+        char last = 0;
+        for (int i = 0; i < visible.length(); i++) {
+            char color = highlight.colors[start + i];
+            if (color != last) {
+                styled.append('\u00a7').append(color == 0 ? 'r' : color);
+                last = color;
+            }
+            styled.append(visible.charAt(i));
+        }
+        return styled.toString();
+    }
+
+    private static final class Highlight {
+        final Object box;
+        final char[] colors;
+        final int scroll;
+        final int cursor;
+
+        Highlight(Object box, char[] colors, int scroll, int cursor) {
+            this.box = box;
+            this.colors = colors;
+            this.scroll = scroll;
+            this.cursor = cursor;
+        }
+    }
+
     public void send(Object screen, String query) {
         if (query != null) {
             String lower = query.toLowerCase(java.util.Locale.ROOT);
@@ -105,7 +158,7 @@ public final class ChatBridge {
                 call(drawText, renderer, visible, x, viewHeight - 12, 0x889399);
             }
         }
-        rect(panel.x, panel.top, panel.x + panel.width, panel.bottom(), 0xee17232b);
+        rect(panel.x, panel.top, panel.x + panel.width, panel.bottom(), WhiteChatSettings.background());
         if (state.firstVisible() > 0) {
             rect(panel.x + 4, panel.top, panel.x + panel.width - 4, panel.top + 1, 0xff80a8b2);
         }
@@ -117,12 +170,17 @@ public final class ChatBridge {
             int y = panel.top + 2 + row * ROW_HEIGHT;
             boolean selected = !state.waitingForMatches() && index == state.selected();
             if (selected) {
-                rect(panel.x + 1, y, panel.x + panel.width - 1, y + ROW_HEIGHT, 0xff315a65);
-                rect(panel.x + 1, y, panel.x + 3, y + ROW_HEIGHT, 0xff80e3d0);
+                rect(panel.x + 1, y, panel.x + panel.width - 1, y + ROW_HEIGHT, WhiteChatSettings.selection());
+                rect(panel.x + 1, y, panel.x + 3, y + ROW_HEIGHT, WhiteChatSettings.accent());
             }
             String label = (String) call(trim, renderer, state.candidates().get(index), panel.width - 13);
-            int color = state.waitingForMatches() ? 0x84939a : (selected ? 0xffffff : 0xc3d3dc);
-            call(drawText, renderer, label, panel.x + 7, y + 2, color);
+            int color = selected ? WhiteChatSettings.selectedText() : WhiteChatSettings.candidateText();
+            if (state.waitingForMatches()) {
+                color = (color & 0xffffff) | (((color >>> 24) * 2 / 3) << 24);
+            }
+            if (WhiteChatSettings.isTextVisible(color)) {
+                call(drawText, renderer, label, panel.x + 7, y + 2, color);
+            }
         }
     }
 
@@ -193,7 +251,7 @@ public final class ChatBridge {
         call(drawRect, null, x, y, right, bottom, color);
     }
 
-    private static Field field(Class<?> type, String name) throws NoSuchFieldException {
+    static Field field(Class<?> type, String name) throws NoSuchFieldException {
         for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
             try {
                 Field field = owner.getDeclaredField(name);
@@ -206,7 +264,7 @@ public final class ChatBridge {
         throw new NoSuchFieldException(name);
     }
 
-    private static Method method(Class<?> type, String name, Class<?>... parameters) throws NoSuchMethodException {
+    static Method method(Class<?> type, String name, Class<?>... parameters) throws NoSuchMethodException {
         for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
             try {
                 Method method = owner.getDeclaredMethod(name, parameters);
@@ -219,7 +277,7 @@ public final class ChatBridge {
         throw new NoSuchMethodException(name);
     }
 
-    private static Object read(Field field, Object owner) {
+    static Object read(Field field, Object owner) {
         try {
             return field.get(owner);
         } catch (ReflectiveOperationException e) {
@@ -227,7 +285,7 @@ public final class ChatBridge {
         }
     }
 
-    private static Object call(Method method, Object owner, Object... arguments) {
+    static Object call(Method method, Object owner, Object... arguments) {
         try {
             return method.invoke(owner, arguments);
         } catch (ReflectiveOperationException e) {

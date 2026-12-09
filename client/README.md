@@ -1,6 +1,6 @@
-# WE Chat Suggestions 0.4.1
+# WhiteChat 2.0
 
-コマンド補完と日本語入力を1つのクライアントJARにまとめました。以前の `WhiteChat-*.jar`、`we-chat-suggestions-*.jar`、`japanese-chat-input-*.jar` を `mods` から外し、`WhiteChat-1.7.10-0.4.1.jar` を入れてください。
+コマンド補完と日本語入力を1つのクライアントJARにまとめました。以前の `WhiteChat-*.jar`、`we-chat-suggestions-*.jar`、`japanese-chat-input-*.jar` を `mods` から外し、`WhiteChat-1.7.10-2.0.jar` を入れてください。
 
 Windowsではチャット、鉄床、クリエイティブ検索、看板で日本語入力を使えます。Google日本語入力を使う場合は `Win + Space` で選びます。変換中は下線付きのプレビューが表示され、Tab・Enter・Escは変換に使われます。変換が終わるとTabでコマンド補完を使えます。チャットを閉じるとIMEをゲームウィンドウから切り離します。
 

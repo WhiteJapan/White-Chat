@@ -4,6 +4,7 @@ import com.gtnewhorizon.gtnhmixins.IEarlyMixinLoader;
 import cpw.mods.fml.relauncher.FMLLaunchHandler;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 
+import java.io.File;
 import java.util.Collections;
 import java.util.Arrays;
 import java.util.List;
@@ -26,10 +27,11 @@ public final class ClientLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixin
             return Collections.emptyList();
         }
         if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
-            return Arrays.asList("GuiChatMixin", "EditorScreenMixin", "TextFieldPreviewMixin",
+            return Arrays.asList("GuiChatMixin", "GuiOptionsMixin", "WhiteChatScreenMixin", "CommandTextColorMixin",
+                    "EditorScreenMixin", "TextFieldPreviewMixin",
                     "SignEditorPreviewMixin", "SignTextPreviewMixin");
         }
-        return Collections.singletonList("GuiChatMixin");
+        return Arrays.asList("GuiChatMixin", "GuiOptionsMixin", "WhiteChatScreenMixin", "CommandTextColorMixin");
     }
 
     @Override
@@ -49,6 +51,9 @@ public final class ClientLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixin
 
     @Override
     public void injectData(Map<String, Object> data) {
+        if (FMLLaunchHandler.side().isClient() && data.get("mcLocation") instanceof File) {
+            WhiteChatSettings.setGameDirectory((File) data.get("mcLocation"));
+        }
     }
 
     @Override

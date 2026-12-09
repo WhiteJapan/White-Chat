@@ -9,7 +9,7 @@ on:
       version:
         description: WhiteChat version
         required: true
-        default: '0.4.1'
+        default: '2.0'
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: write
     env:
-      VERSION: ${{ inputs.version || '0.4.1' }}
+      VERSION: ${{ inputs.version || '2.0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,7 +54,7 @@ jobs:
       - name: Build and test
         shell: bash
         run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
           python3 client/build.py --forge dependencies/forge.jar --unimixins dependencies/unimixins.jar --jna dependencies/jna.jar --minecraft dependencies/minecraft.jar --java8 "$JAVA8_BIN" --output "client/build/WhiteChat-1.7.10-$VERSION.jar"
       - name: Publish release
         env:

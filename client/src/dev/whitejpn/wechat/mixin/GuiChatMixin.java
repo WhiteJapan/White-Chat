@@ -1,12 +1,18 @@
 package dev.whitejpn.wechat.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.whitejpn.chatime.ChatInput;
 import dev.whitejpn.wechat.ChatBridge;
 import dev.whitejpn.wechat.ChatCompletionCore;
+import dev.whitejpn.wechat.ChatHistory;
+import dev.whitejpn.wechat.WhiteChatSettings;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -20,12 +26,41 @@ public abstract class GuiChatMixin {
     @Unique private int wechat$mouseX = -1;
     @Unique private int wechat$mouseY = -1;
 
+    @Inject(method = "func_73866_w_()V", at = @At("TAIL"), remap = false)
+    private void whitechat$loadSettings(CallbackInfo ci) {
+        WhiteChatSettings.load();
+    }
+
+    @ModifyVariable(method = "func_146402_a(I)V", at = @At("HEAD"), argsOnly = true,
+            ordinal = 0, remap = false)
+    private int whitechat$historyStep(int step) {
+        return WhiteChatSettings.commandsOnly() ? ChatHistory.commandStep(this, step) : step;
+    }
+
     @Unique
     private ChatCompletionCore wechat$state() {
         if (wechat$state == null) {
             wechat$state = new ChatCompletionCore();
         }
         return wechat$state;
+    }
+
+    @WrapOperation(method = "func_73863_a(IIF)V", at = @At(value = "INVOKE", target =
+            "Lnet/minecraft/client/gui/GuiTextField;func_146194_f()V"), remap = false)
+    private void wechat$drawCommandInput(@Coerce Object box, Operation<Void> original) {
+        if (wechat$disabled || ChatInput.isComposing(this)) {
+            original.call(box);
+            return;
+        }
+        ChatBridge bridge;
+        try {
+            bridge = ChatBridge.forScreen(this);
+        } catch (IllegalStateException error) {
+            wechat$disable(error);
+            original.call(box);
+            return;
+        }
+        bridge.drawInput(box, wechat$state(), () -> original.call(box));
     }
 
     @Inject(method = "func_146406_a([Ljava/lang/String;)V", at = @At("HEAD"), cancellable = true, remap = false)
