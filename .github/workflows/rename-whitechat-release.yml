@@ -1,0 +1,35 @@
+name: Rename WhiteChat 0.4.1 release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rename-whitechat-release.yml']
+permissions:
+  contents: write
+jobs:
+  rename:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rename the existing release and JAR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          release_path="repos/$GITHUB_REPOSITORY/releases/466555813"
+          source_sha=70a18fe93a12da7318a98f06fc108fdfdfb3b7bd
+          old_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.4.1" --jq '.object.sha')
+          [[ "$old_sha" == "$source_sha" ]]
+          tag=$(gh api "$release_path" --jq .tag_name)
+          if [[ "$tag" == v0.4.1 ]]; then
+            gh api --method PATCH "$release_path" \
+              -f tag_name=v1.0 -f target_commitish="$source_sha" \
+              -f 'name=WhiteChat 1.0' --jq .tag_name
+          else
+            [[ "$tag" == v1.0 ]]
+          fi
+          new_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.0" --jq '.object.sha')
+          [[ "$new_sha" == "$source_sha" ]]
+          asset_path="repos/$GITHUB_REPOSITORY/releases/assets/822980361"
+          digest=$(gh api "$asset_path" --jq .digest)
+          [[ "$digest" == sha256:aa071fe6c70d77e2b89a25b63f9182386dde0e9c475b2d514ecfc000545f2f3f ]]
+          gh api --method PATCH "$asset_path" -f name=WhiteChat-1.7.10-1.0.jar --jq .name
