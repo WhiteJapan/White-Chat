@@ -42,8 +42,3 @@ WhiteChatのソースコードは [MITライセンス](LICENSE) で提供しま�
 
 同梱の [Twemoji](https://github.com/jdecked/twemoji) 画像は Twitter, Inc. および貢献者によるもので、[CC BY 4.0](client/resources/META-INF/whitechat-emoji-attribution.txt) が適用されます。
 
-## 開発者の皆さまへ
-
-WhiteChatから着想を得てModを制作された場合は、README等に「WhiteChatから着想を得て制作しました」といった一文を添えていただけると幸いです。
-
-なお、これはMIT Licenseに基づく義務ではなく、開発者としてのお願いです。
