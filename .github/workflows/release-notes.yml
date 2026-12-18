@@ -1,0 +1,20 @@
+name: Update WhiteChat 2.3 release notes
+on:
+  push:
+    branches: [main]
+    paths: ['docs/releases/2.3.md']
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit v2.3 --notes-file docs/releases/2.3.md
+          gh release view v2.3 --json body --jq .body > "$RUNNER_TEMP/body"
+          diff -ZB --strip-trailing-cr docs/releases/2.3.md "$RUNNER_TEMP/body"
