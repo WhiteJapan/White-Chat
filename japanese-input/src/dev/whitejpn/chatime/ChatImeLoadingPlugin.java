@@ -25,7 +25,7 @@ public final class ChatImeLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixi
         if (FMLLaunchHandler.side().isClient()
                 && System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
             return Arrays.asList("EditorScreenMixin", "TextFieldPreviewMixin",
-                    "SignEditorPreviewMixin", "SignTextPreviewMixin");
+                    "SignEditorPreviewMixin", "SignTextPreviewMixin", "ScreenTextInputMixin", "TextInputScreenChangeMixin");
         }
         return Collections.emptyList();
     }

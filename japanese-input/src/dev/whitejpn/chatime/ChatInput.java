@@ -10,6 +10,21 @@ public final class ChatInput {
     private static WindowIme ime;
     private static ChatInput active;
     private static boolean unavailable;
+    private static final boolean SDL_INPUT = ChatInput.class.getClassLoader()
+            .getResource("me/eigenraven/lwjgl3ify/client/TextFieldHandler.class") != null;
+    private static Object drawingScreen;
+    private static boolean foundTextBox;
+
+    private static final ClassValue<TextBox> TEXT_BOXES = new ClassValue<TextBox>() {
+        @Override
+        protected TextBox computeValue(Class<?> type) {
+            try {
+                return new TextBox(type);
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalStateException("Could not access the focused text field", failure);
+            }
+        }
+    };
 
     private final Object screen;
     private final Field width;
@@ -21,6 +36,7 @@ public final class ChatInput {
     private final Method drawRect;
     private final boolean chat;
     private final Field input;
+    private final Object genericTarget;
     private final Method refresh;
     private final Field clearSearch;
     private final Field signLine;
@@ -32,8 +48,9 @@ public final class ChatInput {
     private long modeChanged;
     private boolean drawingSign;
 
-    private ChatInput(Object screen) throws ReflectiveOperationException {
+    private ChatInput(Object screen, Object genericTarget) throws ReflectiveOperationException {
         this.screen = screen;
+        this.genericTarget = genericTarget;
         Class<?> type = screen.getClass();
         width = field(type, "field_146294_l");
         height = field(type, "field_146295_m");
@@ -43,6 +60,17 @@ public final class ChatInput {
         drawText = method(font.getType(), "func_78261_a", String.class, int.class, int.class, int.class);
         drawRect = method(Class.forName("net.minecraft.client.gui.Gui", false, type.getClassLoader()),
                 "func_73734_a", int.class, int.class, int.class, int.class, int.class);
+
+        if (genericTarget != null) {
+            chat = false;
+            input = null;
+            refresh = null;
+            clearSearch = null;
+            signLine = null;
+            signText = null;
+            textBox = TEXT_BOXES.get(genericTarget.getClass());
+            return;
+        }
 
         Class<?> owner = type;
         while (owner != null && !isEditorScreen(owner.getName())) {
@@ -96,12 +124,73 @@ public final class ChatInput {
                 || name.equals("net.minecraft.client.gui.inventory.GuiContainerCreative");
     }
 
-    public static void update(Object screen) {
-        if (unavailable) {
+    public static void beginScreenDraw(Object screen) {
+        drawingScreen = isBuiltInEditor(screen) ? null : screen;
+        foundTextBox = false;
+    }
+
+    public static void observeTextBox(Object target) {
+        Object screen = drawingScreen;
+        if (screen == null || foundTextBox || (!SDL_INPUT && unavailable)) {
             return;
         }
         try {
-            if (active == null || active.screen != screen) {
+            if (!TEXT_BOXES.get(target.getClass()).isEditable(target)) {
+                return;
+            }
+            foundTextBox = true;
+            if (SDL_INPUT) {
+                SdlTextInput.focus(target);
+            } else {
+                update(screen, target);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            if (SDL_INPUT) {
+                SdlTextInput.disable(failure);
+            } else if (!unavailable) {
+                disable(failure);
+            }
+        }
+    }
+
+    public static void endScreenDraw(Object screen) {
+        drawingScreen = null;
+        if (!foundTextBox) {
+            if (SDL_INPUT) {
+                SdlTextInput.clear();
+            } else if (active != null && active.screen == screen && active.genericTarget != null) {
+                close(screen);
+            }
+        }
+    }
+
+    public static void screenOpening() {
+        if (SDL_INPUT) {
+            SdlTextInput.clear();
+        } else if (active != null && active.genericTarget != null) {
+            close(active.screen);
+        }
+    }
+
+    private static boolean isBuiltInEditor(Object screen) {
+        for (Class<?> type = screen.getClass(); type != null; type = type.getSuperclass()) {
+            if (isEditorScreen(type.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void update(Object screen) {
+        update(screen, null);
+    }
+
+    private static void update(Object screen, Object target) {
+        if (SDL_INPUT || unavailable) {
+            return;
+        }
+        try {
+            if (active == null || active.screen != screen || active.genericTarget != target) {
                 if (active != null) {
                     close(active.screen);
                 }
@@ -119,7 +208,7 @@ public final class ChatInput {
                     }
                     ime = new WindowIme(ChatInput::insert);
                 }
-                active = new ChatInput(screen);
+                active = new ChatInput(screen, target);
             }
             active.updatePosition();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
@@ -129,7 +218,7 @@ public final class ChatInput {
 
     private void updatePosition() throws ReflectiveOperationException {
         preview = null;
-        Object target = input.get(screen);
+        Object target = target();
         if (!canEdit(target)) {
             if (attached) {
                 attached = false;
@@ -215,8 +304,16 @@ public final class ChatInput {
             return false;
         }
         try {
-            if (editor.input.get(editor.screen) != target || !editor.canEdit(target)) {
+            if (editor.target() != target || !editor.canEdit(target)) {
                 return false;
+            }
+            if ((Boolean) editor.textBox.drawBackground.invoke(target)) {
+                int x = editor.textBox.x.getInt(target);
+                int y = editor.textBox.y.getInt(target);
+                int right = x + editor.textBox.width.getInt(target);
+                int bottom = y + editor.textBox.height.getInt(target);
+                editor.drawRect.invoke(null, x - 1, y - 1, right + 1, bottom + 1, 0xffa0a0a0);
+                editor.drawRect.invoke(null, x, y, right, bottom, 0xff000000);
             }
             TextPreview frame = editor.preview;
             editor.drawText.invoke(editor.font.get(editor.screen), frame.text, frame.x, frame.y,
@@ -293,9 +390,23 @@ public final class ChatInput {
         return composition.substring(0, available);
     }
 
+    private Object target() throws IllegalAccessException {
+        return genericTarget != null ? genericTarget : input.get(screen);
+    }
+
     private boolean canEdit(Object target) throws ReflectiveOperationException {
-        return target != null && (textBox == null || (textBox.enabled.getBoolean(target)
-                && (Boolean) textBox.focused.invoke(target) && (Boolean) textBox.visible.invoke(target)));
+        return target != null && (textBox == null || textBox.isEditable(target));
+    }
+
+    public static void textBoxLosingFocus(Object target) {
+        if (SDL_INPUT) {
+            SdlTextInput.beforeFocusLoss(target);
+        }
+    }
+
+    public static boolean interceptTextBoxKey(Object target, char character, int key) {
+        ChatInput editor = active;
+        return editor != null && editor.genericTarget == target && interceptKey(editor.screen, character, key);
     }
 
     private int widthOf(String text) throws ReflectiveOperationException {
@@ -357,7 +468,7 @@ public final class ChatInput {
     }
 
     private void insertText(String text) throws ReflectiveOperationException {
-        Object target = input.get(screen);
+        Object target = target();
         if (!canEdit(target)) {
             return;
         }
@@ -415,9 +526,16 @@ public final class ChatInput {
     }
 
     private static Method method(Class<?> type, String name, Class<?>... parameters) throws NoSuchMethodException {
-        Method method = type.getDeclaredMethod(name, parameters);
-        method.setAccessible(true);
-        return method;
+        for (Class<?> owner = type; owner != null; owner = owner.getSuperclass()) {
+            try {
+                Method method = owner.getDeclaredMethod(name, parameters);
+                method.setAccessible(true);
+                return method;
+            } catch (NoSuchMethodException ignored) {
+                // A MOD text field can inherit the standard methods.
+            }
+        }
+        throw new NoSuchMethodException(name);
     }
 
     private static final class TextBox {
@@ -436,6 +554,10 @@ public final class ChatInput {
         final Method getSelection;
         final Method setText;
         final Method writeText;
+
+        boolean isEditable(Object target) throws ReflectiveOperationException {
+            return enabled.getBoolean(target) && (Boolean) focused.invoke(target) && (Boolean) visible.invoke(target);
+        }
 
         TextBox(Class<?> type) throws ReflectiveOperationException {
             x = field(type, "field_146209_f");

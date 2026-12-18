@@ -4,6 +4,8 @@ import java.awt.Color;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public final class WhiteChatScreen {
     public interface Host {
@@ -47,7 +49,11 @@ public final class WhiteChatScreen {
     private final String[] hex = new String[DEFAULT_COLORS.length];
     private final float[] hsv = new float[3];
     private boolean commandsOnly;
-    private boolean historyTab;
+    private enum Tab { APPEARANCE, HISTORY, EMOJI }
+
+    private Tab activeTab = Tab.APPEARANCE;
+    private boolean windowsEmoji;
+    private boolean emojiCompletion;
     private int selected;
     private int originalColor;
     private boolean pickerOpen;
@@ -56,6 +62,7 @@ public final class WhiteChatScreen {
     private Object colorInput;
     private Box inputBounds;
     private boolean invalidCode;
+    private boolean scalingUnavailable;
 
     WhiteChatScreen(Object screen, Object parent, boolean japanese) throws ReflectiveOperationException {
         this.screen = screen;
@@ -85,6 +92,8 @@ public final class WhiteChatScreen {
         colors = new int[]{WhiteChatSettings.background(), WhiteChatSettings.selection(), WhiteChatSettings.accent(),
                 WhiteChatSettings.candidateText(), WhiteChatSettings.selectedText()};
         commandsOnly = WhiteChatSettings.commandsOnly();
+        windowsEmoji = WhiteChatSettings.windowsEmoji();
+        emojiCompletion = WhiteChatSettings.emojiCompletion();
         updateHex();
         select(0);
     }
@@ -93,14 +102,39 @@ public final class WhiteChatScreen {
         ChatBridge.call(background, screen);
         renderer = ChatBridge.read(font, screen);
         Layout layout = layout();
+        if (layout.scale == 1f) {
+            drawSettings(layout, mouseX, mouseY);
+            return;
+        }
+        GuiMatrix matrix = GuiMatrix.INSTANCE;
+        try {
+            if (matrix == null) {
+                throw new IllegalStateException("No compatible GUI matrix API was found");
+            }
+            matrix.pushScale(layout.scale);
+        } catch (RuntimeException | LinkageError error) {
+            scalingUnavailable = true;
+            Logger.getLogger("WhiteChat").log(Level.WARNING, "Settings UI scaling is unavailable", error);
+            drawSettings(layout(), mouseX, mouseY);
+            return;
+        }
+        try {
+            drawSettings(layout, layout.unscale(mouseX), layout.unscale(mouseY));
+        } finally {
+            ChatBridge.call(matrix.pop, null);
+        }
+    }
+
+    private void drawSettings(Layout layout, int mouseX, int mouseY) {
         frame(layout.panel, PANEL, BORDER);
         label("WhiteChat", layout.panel.x + 12, layout.panel.y + 11, layout.panel.w - 24, TEXT);
-        tab(layout.tab(false), tr("外観", "Appearance"), !historyTab, mouseX, mouseY);
-        tab(layout.tab(true), tr("履歴", "History"), historyTab, mouseX, mouseY);
-        if (historyTab) {
-            drawHistory(layout, mouseX, mouseY);
-        } else {
-            drawAppearance(layout, mouseX, mouseY);
+        tab(layout.tab(Tab.APPEARANCE), tr("外観", "Appearance"), activeTab == Tab.APPEARANCE, mouseX, mouseY);
+        tab(layout.tab(Tab.HISTORY), tr("履歴", "History"), activeTab == Tab.HISTORY, mouseX, mouseY);
+        tab(layout.tab(Tab.EMOJI), tr("絵文字", "Emoji"), activeTab == Tab.EMOJI, mouseX, mouseY);
+        switch (activeTab) {
+            case HISTORY: drawHistory(layout, mouseX, mouseY); break;
+            case EMOJI: drawEmoji(layout, mouseX, mouseY); break;
+            default: drawAppearance(layout, mouseX, mouseY);
         }
         button(layout.cancel, tr("キャンセル", "Cancel"), false, mouseX, mouseY);
         button(layout.done, tr("保存して閉じる", "Save & close"), true, mouseX, mouseY);
@@ -120,6 +154,19 @@ public final class WhiteChatScreen {
         }
         drawPreview(layout.preview);
         button(layout.reset, tr("初期色に戻す", "Reset colors"), false, mouseX, mouseY);
+    }
+
+    private void drawEmoji(Layout layout, int mouseX, int mouseY) {
+        section(layout.section, tr("絵文字の表示と入力", "Emoji display and input"));
+        if (WindowsEmoji.installed() != null || windowsEmoji) {
+            button(layout.emoji, windowsEmoji ? tr("Windows 標準", "Windows default") : "Twemoji",
+                    false, mouseX, mouseY);
+        } else {
+            label("Twemoji", layout.emoji.x, layout.emoji.y + 5, layout.emoji.w, TEXT);
+        }
+        button(layout.emojiCompletion, emojiCompletion
+                ? tr("絵文字の予測変換: オン", "Emoji suggestions: On")
+                : tr("絵文字の予測変換: オフ", "Emoji suggestions: Off"), false, mouseX, mouseY);
     }
 
     private void drawPicker(Layout layout, int mouseX, int mouseY) {
@@ -190,6 +237,8 @@ public final class WhiteChatScreen {
 
     public void click(int x, int y) {
         Layout layout = layout();
+        x = layout.unscale(x);
+        y = layout.unscale(y);
         drag = 0;
         if (pickerOpen) {
             ensureInput(layout.code);
@@ -205,20 +254,27 @@ public final class WhiteChatScreen {
                 if (layout.square.has(x, y)) drag = 1;
                 else if (layout.hue.has(x, y)) drag = 2;
                 else if (layout.alpha.has(x, y)) drag = 3;
-                drag(x, y);
+                drag(layout, x, y);
             }
         } else if (layout.done.has(x, y)) {
             if (dirty()) {
-                WhiteChatSettings.save(colors[0], colors[1], colors[2], colors[3], colors[4], commandsOnly);
+                WhiteChatSettings.save(colors[0], colors[1], colors[2], colors[3], colors[4], commandsOnly, windowsEmoji, emojiCompletion);
             }
             close();
         } else if (layout.cancel.has(x, y)) {
             close();
-        } else if (layout.tab(false).has(x, y) || layout.tab(true).has(x, y)) {
-            historyTab = layout.tab(true).has(x, y);
-        } else if (historyTab) {
-            if (layout.historyToggle.has(x, y)) {
-                commandsOnly = !commandsOnly;
+        } else if (layout.tab(Tab.APPEARANCE).has(x, y)) {
+            activeTab = Tab.APPEARANCE;
+        } else if (layout.tab(Tab.HISTORY).has(x, y)) {
+            activeTab = Tab.HISTORY;
+        } else if (layout.tab(Tab.EMOJI).has(x, y)) {
+            activeTab = Tab.EMOJI;
+        } else if (activeTab == Tab.HISTORY) {
+            if (layout.historyToggle.has(x, y)) commandsOnly = !commandsOnly;
+        } else if (activeTab == Tab.EMOJI) {
+            if (layout.emojiCompletion.has(x, y)) emojiCompletion = !emojiCompletion;
+            if (layout.emoji.has(x, y) && (WindowsEmoji.installed() != null || windowsEmoji)) {
+                windowsEmoji = !windowsEmoji;
             }
         } else if (layout.reset.has(x, y)) {
             System.arraycopy(DEFAULT_COLORS, 0, colors, 0, colors.length);
@@ -237,10 +293,14 @@ public final class WhiteChatScreen {
     }
 
     public void drag(int x, int y) {
+        Layout layout = layout();
+        drag(layout, layout.unscale(x), layout.unscale(y));
+    }
+
+    private void drag(Layout layout, int x, int y) {
         if (!pickerOpen || drag == 0) {
             return;
         }
-        Layout layout = layout();
         int alpha = colors[selected] >>> 24;
         if (drag == 1) {
             hsv[1] = fraction(x - layout.square.x, layout.square.w);
@@ -336,7 +396,9 @@ public final class WhiteChatScreen {
     private boolean dirty() {
         return colors[0] != WhiteChatSettings.background() || colors[1] != WhiteChatSettings.selection()
                 || colors[2] != WhiteChatSettings.accent() || colors[3] != WhiteChatSettings.candidateText()
-                || colors[4] != WhiteChatSettings.selectedText() || commandsOnly != WhiteChatSettings.commandsOnly();
+                || colors[4] != WhiteChatSettings.selectedText() || commandsOnly != WhiteChatSettings.commandsOnly()
+                || windowsEmoji != WhiteChatSettings.windowsEmoji()
+                || emojiCompletion != WhiteChatSettings.emojiCompletion();
     }
 
     private void updateHex() {
@@ -346,7 +408,8 @@ public final class WhiteChatScreen {
     }
 
     private Layout layout() {
-        return new Layout((Integer) ChatBridge.read(width, screen), (Integer) ChatBridge.read(height, screen));
+        return new Layout((Integer) ChatBridge.read(width, screen), (Integer) ChatBridge.read(height, screen),
+                scalingUnavailable);
     }
 
     private String tr(String ja, String en) {
@@ -456,26 +519,79 @@ public final class WhiteChatScreen {
         }
     }
 
+    private static final class GuiMatrix {
+        static final GuiMatrix INSTANCE = resolve();
+
+        private final Method push;
+        private final Method pop;
+        private final Method scale;
+
+        private GuiMatrix(Class<?> type) throws NoSuchMethodException {
+            push = type.getMethod("glPushMatrix");
+            pop = type.getMethod("glPopMatrix");
+            scale = type.getMethod("glScalef", float.class, float.class, float.class);
+        }
+
+        private static GuiMatrix resolve() {
+            // Reflective GL11 calls bypass Angelica's bytecode redirects.
+            for (String owner : new String[]{
+                    "com.gtnewhorizons.angelica.glsm.GLSMMatrices",
+                    "com.gtnewhorizons.angelica.glsm.GLStateManager",
+                    "org.lwjglx.opengl.GL11",
+                    "org.lwjgl.opengl.GL11"}) {
+                try {
+                    Class<?> type = Class.forName(owner, false, WhiteChatScreen.class.getClassLoader());
+                    return new GuiMatrix(type);
+                } catch (ReflectiveOperationException | LinkageError ignored) {
+                    // Try another renderer if the matrix API is unavailable.
+                }
+            }
+            return null;
+        }
+
+        void pushScale(float factor) {
+            ChatBridge.call(push, null);
+            try {
+                ChatBridge.call(scale, null, factor, factor, 1f);
+            } catch (RuntimeException | LinkageError failure) {
+                ChatBridge.call(pop, null);
+                throw failure;
+            }
+        }
+    }
+
     private static final class Layout {
-        final Box panel, section, preview, reset, cancel, done, historyToggle;
+        private static final int PANEL_WIDTH = 440;
+        private static final int PANEL_HEIGHT = 213;
+        private static final int VIEWPORT_MARGIN = 20;
+        private static final float TARGET_SCALE = 1.25f;
+
+        final float scale;
+        final Box panel, section, preview, reset, cancel, done, historyToggle, emoji, emojiCompletion;
         final Box shade, editor, pickerTitle, square, hue, alpha, code, pickerPreview, pickerCancel, pickerDone;
 
-        Layout(int width, int height) {
-            int panelWidth = Math.min(440, width - 20);
-            int panelHeight = 213;
+        Layout(int screenWidth, int screenHeight, boolean scalingUnavailable) {
+            scale = scalingUnavailable ? 1f : Math.max(1f, Math.min(TARGET_SCALE,
+                    Math.min(screenWidth / (float) (PANEL_WIDTH + VIEWPORT_MARGIN),
+                            screenHeight / (float) (PANEL_HEIGHT + VIEWPORT_MARGIN))));
+            int width = unscale(screenWidth);
+            int height = unscale(screenHeight);
+            int panelWidth = Math.min(PANEL_WIDTH, width - VIEWPORT_MARGIN);
             int left = (width - panelWidth) / 2;
-            int top = (height - panelHeight) / 2;
+            int top = (height - PANEL_HEIGHT) / 2;
             int contentWidth = panelWidth - 24;
             int rowWidth = contentWidth * 54 / 100;
-            panel = new Box(left, top, panelWidth, panelHeight);
+            panel = new Box(left, top, panelWidth, PANEL_HEIGHT);
             section = new Box(left + 12, top + 49, contentWidth, 15);
             historyToggle = new Box(section.x, top + 66, contentWidth, 23);
             preview = new Box(section.x + rowWidth + 12, top + 78, contentWidth - rowWidth - 12, 48);
+            emoji = new Box(section.x, top + 66, contentWidth, 23);
+            emojiCompletion = new Box(section.x, top + 93, contentWidth, 23);
             reset = new Box(section.x, top + 179, 83, 21);
             done = new Box(left + panelWidth - 103, top + 179, 91, 21);
             cancel = new Box(done.x - 73, done.y, 67, 21);
 
-            shade = new Box(0, 0, width, height);
+            shade = new Box(0, 0, (int) Math.ceil(screenWidth / scale), (int) Math.ceil(screenHeight / scale));
             int editorWidth = Math.min(330, panelWidth - 12);
             editor = new Box((width - editorWidth) / 2, (height - 162) / 2, editorWidth, 162);
             pickerTitle = new Box(editor.x + 12, editor.y + 9, editor.w - 24, 14);
@@ -491,8 +607,13 @@ public final class WhiteChatScreen {
             pickerCancel = new Box(pickerDone.x - 54, pickerDone.y, 48, 16);
         }
 
-        Box tab(boolean history) {
-            return new Box(panel.x + (history ? 92 : 12), panel.y + 26, 76, 18);
+        int unscale(int coordinate) {
+            return (int) Math.floor(coordinate / scale);
+        }
+
+        Box tab(Tab tab) {
+            int width = Math.min(76, (panel.w - 32) / 3);
+            return new Box(panel.x + 12 + tab.ordinal() * (width + 4), panel.y + 26, width, 18);
         }
 
         Box row(int index) {

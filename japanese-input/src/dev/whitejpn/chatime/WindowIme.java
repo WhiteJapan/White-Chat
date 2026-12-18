@@ -18,6 +18,9 @@ public final class WindowIme {
     private static final int WM_SETFOCUS = 0x0007;
     private static final int WM_KILLFOCUS = 0x0008;
     private static final int WM_KEYDOWN = 0x0100;
+    private static final int WM_CHAR = 0x0102;
+    private static final int WM_UNICHAR = 0x0109;
+    private static final int UNICODE_NOCHAR = 0xffff;
     private static final int WM_IME_STARTCOMPOSITION = 0x010D;
     private static final int WM_IME_ENDCOMPOSITION = 0x010E;
     private static final int WM_IME_COMPOSITION = 0x010F;
@@ -63,6 +66,7 @@ public final class WindowIme {
     private String preview = "";
     private int previewCursor;
     private boolean closing;
+    private char pendingHighSurrogate;
     private boolean reopenIme;
     private int caretX = -1;
     private int caretY = -1;
@@ -211,6 +215,7 @@ public final class WindowIme {
         composing = false;
         preview = "";
         previewCursor = 0;
+        pendingHighSurrogate = 0;
     }
 
     public void position(int x, int y, int rowTop, int rowBottom, int guiWidth, int guiHeight) {
@@ -310,6 +315,22 @@ public final class WindowIme {
                         return ZERO;
                     }
                     break;
+                case WM_CHAR:
+                    if (!closing && user.IsWindowUnicode(hwnd) && acceptPickerCharacter((char) wParam.intValue())) {
+                        return ZERO;
+                    }
+                    break;
+                case WM_UNICHAR:
+                    int code = wParam.intValue();
+                    if (code == UNICODE_NOCHAR) {
+                        return new Word(1);
+                    }
+                    if (!closing && Character.isSupplementaryCodePoint(code)) {
+                        pendingHighSurrogate = 0;
+                        accept.accept(new String(Character.toChars(code)));
+                        return ZERO;
+                    }
+                    break;
                 case WM_IME_ENDCOMPOSITION:
                     endComposition();
                     break;
@@ -347,6 +368,26 @@ public final class WindowIme {
             LOGGER.log(Level.WARNING, "Could not process a Windows IME message", error);
         }
         return controls.DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+
+    private boolean acceptPickerCharacter(char character) {
+        if (Character.isHighSurrogate(character)) {
+            pendingHighSurrogate = character;
+            return true;
+        }
+        char high = pendingHighSurrogate;
+        pendingHighSurrogate = 0;
+        if (Character.isLowSurrogate(character)) {
+            if (high != 0) {
+                accept.accept(new String(new char[]{high, character}));
+            }
+            return true;
+        }
+        if (character == '\u2764' || character == '\u2728' || character == '\ufe0f') {
+            accept.accept(String.valueOf(character));
+            return true;
+        }
+        return false;
     }
 
     private static boolean isCompositionKey(int key) {

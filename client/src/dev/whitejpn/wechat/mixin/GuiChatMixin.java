@@ -13,7 +13,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.logging.Level;
@@ -61,6 +60,15 @@ public abstract class GuiChatMixin {
             return;
         }
         bridge.drawInput(box, wechat$state(), () -> original.call(box));
+    }
+
+    @Inject(method = "func_146405_a(Ljava/lang/String;Ljava/lang/String;)V", at = @At(value = "INVOKE",
+            target = "Lnet/minecraftforge/client/ClientCommandHandler;autoComplete(Ljava/lang/String;Ljava/lang/String;)V",
+            shift = At.Shift.AFTER), require = 0, remap = false)
+    private void whitechat$receiveForgeMatches(String text, String suffix, CallbackInfo ci) {
+        if (!wechat$disabled && wechat$state != null) {
+            wechat$state.receiveClientMatches(ChatBridge.forgeMatches());
+        }
     }
 
     @Inject(method = "func_146406_a([Ljava/lang/String;)V", at = @At("HEAD"), cancellable = true, remap = false)
@@ -124,11 +132,12 @@ public abstract class GuiChatMixin {
         }
     }
 
-    @Redirect(method = "func_146274_d()V",
-            at = @At(value = "INVOKE", target = "Lorg/lwjgl/input/Mouse;getEventDWheel()I", remap = false),
-            remap = false)
-    private int wechat$scroll() {
-        int delta = ChatBridge.wheelDelta();
+    @WrapOperation(method = "func_146274_d()V", at = {
+            @At(value = "INVOKE", target = "Lorg/lwjgl/input/Mouse;getEventDWheel()I"),
+            @At(value = "INVOKE", target = "Lorg/lwjglx/input/Mouse;getEventDWheel()I")
+    }, require = 0, remap = false)
+    private int wechat$scroll(Operation<Integer> original) {
+        int delta = original.call();
         if (delta != 0 && !wechat$disabled && wechat$state != null && !ChatInput.isComposing(this)) {
             try {
                 if (ChatBridge.forScreen(this).candidateAt(this, wechat$state, wechat$mouseX, wechat$mouseY) >= 0) {
@@ -170,7 +179,7 @@ public abstract class GuiChatMixin {
                     state.dismiss();
                 }
                 ci.cancel();
-            } else if (key == 15) {
+            } else if (key == 15 && !state.completingEmoji()) {
                 bridge.send(this, state.request(now, true));
                 ci.cancel();
             }

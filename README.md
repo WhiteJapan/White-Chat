@@ -9,7 +9,11 @@ Command autocompletion and Japanese IME support for Minecraft 1.7.10 Forge.
 https://github.com/user-attachments/assets/ec62a0f4-9e6d-444d-95e4-15b7a8880d76
 
 
+[v2.3 の変更点 / Release notes](docs/releases/2.3.md)
+
 ## 主な機能
+
+- **絵文字** — 「絵文字」タブで予測変換を切り替えられます。
 
 - **コマンド補完** — `/` や `//` から始まるコマンドを入力すると、候補がチャット欄の上に表示されます。
 - **日本語入力（Windows）** — チャット、鉄床の名前欄、クリエイティブの検索欄、看板で使えます。変換中の文字は入力欄に下線付きで表示され、候補ウィンドウはカーソル付近に表示されます。
@@ -35,6 +39,8 @@ https://github.com/user-attachments/assets/ec62a0f4-9e6d-444d-95e4-15b7a8880d76
 ## ライセンス
 
 WhiteChatのソースコードは [MITライセンス](LICENSE) で提供します。同梱のJNAには [JNAのライセンス](https://github.com/java-native-access/jna/blob/5.17.0/LICENSE) が適用されます。
+
+同梱の [Twemoji](https://github.com/jdecked/twemoji) 画像は Twitter, Inc. および貢献者によるもので、[CC BY 4.0](client/resources/META-INF/whitechat-emoji-attribution.txt) が適用されます。
 
 ## 開発者の皆さまへ
 

@@ -21,6 +21,8 @@ public final class WhiteChatSettings {
     private static int candidateText = CANDIDATE_TEXT;
     private static int selectedText = SELECTED_TEXT;
     private static boolean commandsOnly;
+    private static boolean windowsEmoji;
+    private static boolean emojiCompletion = true;
     private static boolean loaded;
 
     private static final class Loaded {
@@ -30,6 +32,10 @@ public final class WhiteChatSettings {
         static final Property ACCENT_COLOR = color("selectionAccent", "#FF80E3D0");
         static final Property CANDIDATE_TEXT_COLOR = color("candidateText", hex(CANDIDATE_TEXT));
         static final Property SELECTED_TEXT_COLOR = color("selectedText", hex(SELECTED_TEXT));
+        static final Property EMOJI_COMPLETION = CONFIG.get("appearance", "emojiCompletion", true,
+                "Show emoji suggestions while typing a shortcode in chat.");
+        static final Property WINDOWS_EMOJI = CONFIG.get("appearance", "windowsEmoji", false,
+                "Use the installed Segoe UI Emoji color glyphs when available.");
         static final Property HISTORY = CONFIG.get("history", "commandsOnly", false,
                 "Skip ordinary chat when browsing sent history with the arrow keys.");
     }
@@ -65,6 +71,15 @@ public final class WhiteChatSettings {
         return commandsOnly;
     }
 
+    static boolean emojiCompletion() {
+        return emojiCompletion;
+    }
+
+    static boolean windowsEmoji() {
+        load();
+        return windowsEmoji;
+    }
+
     public static void load() {
         if (!loaded) {
             readValues();
@@ -72,13 +87,15 @@ public final class WhiteChatSettings {
     }
 
     static void save(int background, int selection, int accent, int candidateText, int selectedText,
-                     boolean commandsOnly) {
+                     boolean commandsOnly, boolean windowsEmoji, boolean emojiCompletion) {
         Loaded.PANEL_COLOR.set(hex(background));
         Loaded.SELECTION_COLOR.set(hex(selection));
         Loaded.ACCENT_COLOR.set(hex(accent));
         Loaded.CANDIDATE_TEXT_COLOR.set(hex(candidateText));
         Loaded.SELECTED_TEXT_COLOR.set(hex(selectedText));
         Loaded.HISTORY.set(commandsOnly);
+        Loaded.WINDOWS_EMOJI.set(windowsEmoji);
+        Loaded.EMOJI_COMPLETION.set(emojiCompletion);
         readValues();
         if (Loaded.CONFIG.hasChanged()) {
             Loaded.CONFIG.save();
@@ -96,6 +113,8 @@ public final class WhiteChatSettings {
         candidateText = parseColor(Loaded.CANDIDATE_TEXT_COLOR.getString(), CANDIDATE_TEXT);
         selectedText = parseColor(Loaded.SELECTED_TEXT_COLOR.getString(), SELECTED_TEXT);
         commandsOnly = Loaded.HISTORY.getBoolean();
+        windowsEmoji = Loaded.WINDOWS_EMOJI.getBoolean();
+        emojiCompletion = Loaded.EMOJI_COMPLETION.getBoolean();
         loaded = true;
     }
 

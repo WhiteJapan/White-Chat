@@ -1,6 +1,6 @@
-# WhiteChat 2.0
+# WhiteChat 2.3
 
-コマンド補完と日本語入力を1つのクライアントJARにまとめました。以前の `WhiteChat-*.jar`、`we-chat-suggestions-*.jar`、`japanese-chat-input-*.jar` を `mods` から外し、`WhiteChat-1.7.10-2.0.jar` を入れてください。
+コマンド補完と日本語入力を1つのクライアントJARにまとめました。以前の `WhiteChat-*.jar`、`we-chat-suggestions-*.jar`、`japanese-chat-input-*.jar` を `mods` から外し、`WhiteChat-1.7.10-2.3.jar` を入れてください。
 
 Windowsではチャット、鉄床、クリエイティブ検索、看板で日本語入力を使えます。Google日本語入力を使う場合は `Win + Space` で選びます。変換中は下線付きのプレビューが表示され、Tab・Enter・Escは変換に使われます。変換が終わるとTabでコマンド補完を使えます。チャットを閉じるとIMEをゲームウィンドウから切り離します。
 
@@ -19,7 +19,7 @@ Minecraft 1.7.10のForgeクライアント用です。UniMixinsが導入済み�
 ソースのビルドにはPython 3、JDK 9以降のjavac、Forge 1.7.10、UniMixins、JNA 5.17.0のJARが必要です。
 
 ```powershell
-python client/build.py --forge path/to/forge.jar --unimixins path/to/unimixins.jar --jna path/to/jna-5.17.0.jar
+python client/build.py --forge path/to/forge.jar --unimixins path/to/unimixins.jar --jna path/to/jna-5.17.0.jar --output client/build/WhiteChat-1.7.10-2.3.jar
 ```
 
 `--minecraft` で1.7.10クライアントJARを、`--java8` でJava 8の実行ファイルを指定すると、実クライアントのメソッド照合と回帰チェックを実行します。

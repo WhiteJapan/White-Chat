@@ -60,7 +60,7 @@ public final class ChatBridge {
     public void sync(Object screen, ChatCompletionCore state, long time) {
         Object textBox = read(input, screen);
         if (textBox != null) {
-            state.update((String) call(getText, textBox), (Integer) call(getCursor, textBox), time);
+            state.update((String) call(getText, textBox), (Integer) call(getCursor, textBox), time, WhiteChatSettings.emojiCompletion());
         }
     }
 
@@ -78,6 +78,11 @@ public final class ChatBridge {
                 HIGHLIGHT.set(previous);
             }
         }
+    }
+
+    public static boolean isDrawingChatInput(Object box) {
+        Highlight highlight = HIGHLIGHT.get();
+        return highlight != null && highlight.box == box;
     }
 
     public static String colorInput(Object box, String visible, boolean afterCursor) {
@@ -127,6 +132,34 @@ public final class ChatBridge {
         }
     }
 
+    public static String[] forgeMatches() {
+        Field matches = ForgeCompletion.MATCHES;
+        if (matches == null) {
+            return null;
+        }
+        Object handler = read(ForgeCompletion.INSTANCE, null);
+        return (String[]) read(matches, handler);
+    }
+
+    private static final class ForgeCompletion {
+        private static final Field INSTANCE;
+        private static final Field MATCHES;
+
+        static {
+            Field instance = null;
+            Field matches = null;
+            try {
+                Class<?> type = Class.forName("net.minecraftforge.client.ClientCommandHandler");
+                instance = type.getField("instance");
+                matches = type.getField("latestAutoComplete");
+            } catch (ReflectiveOperationException ignored) {
+                // The server completion path is still available without this Forge hook.
+            }
+            INSTANCE = instance;
+            MATCHES = matches;
+        }
+    }
+
     public void apply(Object screen, ChatCompletionCore.Replacement replacement) {
         if (replacement != null) {
             Object textBox = read(input, screen);
@@ -173,13 +206,21 @@ public final class ChatBridge {
                 rect(panel.x + 1, y, panel.x + panel.width - 1, y + ROW_HEIGHT, WhiteChatSettings.selection());
                 rect(panel.x + 1, y, panel.x + 3, y + ROW_HEIGHT, WhiteChatSettings.accent());
             }
-            String label = (String) call(trim, renderer, state.candidates().get(index), panel.width - 13);
+            String entry = state.candidates().get(index);
+            String label = (String) call(trim, renderer, entry,
+                    panel.width - 13 - (state.completingEmoji() ? ChatEmoji.ADVANCE + 4 : 0));
             int color = selected ? WhiteChatSettings.selectedText() : WhiteChatSettings.candidateText();
             if (state.waitingForMatches()) {
                 color = (color & 0xffffff) | (((color >>> 24) * 2 / 3) << 24);
             }
             if (WhiteChatSettings.isTextVisible(color)) {
-                call(drawText, renderer, label, panel.x + 7, y + 2, color);
+                if (state.completingEmoji()) {
+                    ChatEmoji.drawLine(renderer, ChatEmoji.standardEmoji(entry) + " " + label,
+                            panel.x + 7, y + 2, color,
+                            (part, left, top, tint) -> (Integer) call(drawText, renderer, part, left, top, tint));
+                } else {
+                    call(drawText, renderer, label, panel.x + 7, y + 2, color);
+                }
             }
         }
     }
@@ -203,30 +244,13 @@ public final class ChatBridge {
         Object renderer = read(font, screen);
         int panelWidth = 64;
         for (String entry : state.candidates().subList(state.firstVisible(), state.firstVisible() + rows)) {
-            panelWidth = Math.max(panelWidth, (Integer) call(textWidth, renderer, entry) + 16);
+            panelWidth = Math.max(panelWidth, (Integer) call(textWidth, renderer, entry) + 16 + (state.completingEmoji() ? ChatEmoji.ADVANCE + 4 : 0));
         }
         panelWidth = Math.min(panelWidth, viewWidth - 10);
         String before = state.textBeforeArgument();
         int scroll = (Integer) read(inputScroll, read(input, screen));
         int anchor = 5 + (Integer) call(textWidth, renderer, before.substring(Math.min(scroll, before.length())));
         return new Panel(Math.min(anchor, viewWidth - panelWidth - 5), top, panelWidth, rows);
-    }
-
-    public static int wheelDelta() {
-        return (Integer) call(MouseWheel.GET_DELTA, null);
-    }
-
-    private static final class MouseWheel {
-        private static final Method GET_DELTA = getDelta();
-
-        private static Method getDelta() {
-            try {
-                return Class.forName("org.lwjgl.input.Mouse", false, ChatBridge.class.getClassLoader())
-                        .getMethod("getEventDWheel");
-            } catch (ReflectiveOperationException e) {
-                throw new IllegalStateException("Mouse wheel is unavailable", e);
-            }
-        }
     }
 
     private static final class Panel {

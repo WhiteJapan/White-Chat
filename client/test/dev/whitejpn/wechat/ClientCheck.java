@@ -1,8 +1,64 @@
 package dev.whitejpn.wechat;
 
 public final class ClientCheck {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws java.io.IOException {
+
+        try (java.io.BufferedReader index = new java.io.BufferedReader(new java.io.InputStreamReader(
+                ClientCheck.class.getResourceAsStream("/META-INF/whitechat-emoji-index.txt"),
+                java.nio.charset.StandardCharsets.US_ASCII))) {
+            int count = 0;
+            for (String file = index.readLine(); file != null; file = index.readLine()) {
+                StringBuilder unicode = new StringBuilder();
+                for (String codepoint : file.split("-")) {
+                    unicode.appendCodePoint(Integer.parseInt(codepoint, 16));
+                }
+                String mapped = ChatEmoji.glyphs(unicode.toString());
+                assert mapped.length() == 1 && ChatEmoji.isGlyph(mapped.charAt(0)) : file;
+                assert ChatEmoji.assetName(mapped.charAt(0)).equals(file) : file;
+                count++;
+            }
+            assert count == 4009;
+        }
+        String plainChat = "\u00a7aTest chat";
+        assert ChatEmoji.glyphs(plainChat) == plainChat;
+        String thumb = ChatEmoji.glyphs("\ud83d\udc4d");
+        String joy = ChatEmoji.glyphs("\ud83d\ude02");
+        String heart = ChatEmoji.glyphs("\u2764\ufe0f");
+        assert ChatEmoji.glyphs("\u00a7a\ud83d\udc4d\ud83d\ude02\u2764\ufe0f").equals("\u00a7a" + thumb + joy + heart);
+        assert ChatEmoji.assetName(thumb.charAt(0)).equals("1f44d");
+        assert ChatEmoji.assetName(ChatEmoji.glyphs("\ud83d\ude22").charAt(0)).equals("1f622");
+        assert ChatEmoji.assetName(ChatEmoji.glyphs("\ud83e\udd14").charAt(0)).equals("1f914");
+        assert ChatEmoji.assetName(ChatEmoji.glyphs("\ud83d\udc4d\ud83c\udffd").charAt(0)).equals("1f44d-1f3fd");
+        assert ChatEmoji.assetName(ChatEmoji.glyphs("\ud83c\uddef\ud83c\uddf5").charAt(0)).equals("1f1ef-1f1f5");
+        assert ChatEmoji.assetName(ChatEmoji.glyphs("1\ufe0f\u20e3").charAt(0)).equals("31-20e3");
+        String astronaut = "\ud83d\udc69\u200d\ud83d\ude80";
+        String astronautGlyph = ChatEmoji.glyphs(astronaut);
+        assert astronautGlyph.length() == 1;
+        assert ChatEmoji.assetName(astronautGlyph.charAt(0)).equals("1f469-200d-1f680");
+        assert ChatEmoji.trimInput("X" + astronaut + "Z", value -> value.substring(0, 2)).equals("X" + astronaut);
+        assert ChatEmoji.glyphs("\u2764\ufe0e").equals("\u2764\ufe0e");
+        assert ChatEmoji.glyphs(":thumbsup::joy: :+1:", true).equals(thumb + joy + " " + thumb);
+        assert ChatEmoji.glyphs(":+1:", true).equals(thumb);
+        assert ChatEmoji.assetName(ChatEmoji.glyphs(":wave:", true).charAt(0)).equals("1f44b");
+        assert ChatEmoji.assetName(ChatEmoji.glyphs(":jp:", true).charAt(0)).equals("1f1ef-1f1f5");
+        assert ChatEmoji.glyphs("https://site/:joy: <:joy:123>", true).equals("https://site/:joy: <:joy:123>");
+        assert ChatEmoji.glyphs("<:train_1:123456789012345678>").equals("<:train_1:123456789012345678>");
+        assert ChatEmoji.glyphs("\u00a77[\u00a79Discord\u00a77] Test :+1:", true).equals("\u00a77[\u00a79Discord\u00a77] Test " + thumb);
+        assert ChatEmoji.drawAlpha(0x00e0e0e0) == 1f;
+        assert ChatEmoji.drawAlpha(0x80ffffff) == 128f / 255f;
+        assert ChatEmoji.fallbackNames("X" + thumb + joy).equals("X:thumbsup::joy:");
         ChatCompletionCore state = new ChatCompletionCore();
+        ChatCompletionCore emoji = new ChatCompletionCore();
+        emoji.update("hi :cry", 7, 0, true);
+        assert emoji.candidates().contains(":cry:");
+        assert emoji.request(0, true) == null;
+        emoji.select(emoji.candidates().indexOf(":cry:"));
+        assert emoji.accept(0, false).text.equals("hi \ud83d\ude22");
+        emoji.update("hi :cry", 7, 1, true);
+        emoji.update("hi :cry", 7, 2, false);
+        assert emoji.candidates().isEmpty();
+        emoji.update("//set sto", 9, 3, false);
+        assert emoji.isActive() && !emoji.completingEmoji();
         state.update("hello", 5, 0);
         assert state.request(500, true) == null;
         state.update("//set bla", 9, 600);
@@ -89,6 +145,25 @@ public final class ClientCheck {
         assert singleSlash.receive(new String[] {"/gamemode", "/gamerule"});
         assert singleSlash.inlineSuffix().equals("emode");
         assert singleSlash.accept(176, false).text.equals("/gamemode ");
+
+        ChatCompletionCore mod = new ChatCompletionCore();
+        mod.update("/", 1, 0);
+        assert mod.request(0, false).equals("/");
+        mod.receiveClientMatches(new String[] {"\u00a7e/rtm:train\u00a7r", "\u00a7e/railmap\u00a7r"});
+        assert mod.candidates().contains("/rtm:train");
+        assert mod.receive(new String[] {"/rtm:train", "/railserver"});
+        assert mod.candidates().size() == 3;
+        mod.update("/rtm:t", 6, 100);
+        assert mod.inlineSuffix().equals("rain");
+        assert mod.accept(101, false).text.equals("/rtm:train ");
+        assert mod.candidates().isEmpty();
+        assert mod.request(102, false).equals("/rtm:train ");
+        mod.receiveClientMatches(new String[] {"\u00a7elocalarg\u00a7r"});
+        assert mod.candidates().contains("localarg");
+        assert mod.receive(new String[] {"serverarg"});
+        assert mod.candidates().contains("localarg") && mod.candidates().contains("serverarg");
+        mod.update("/rtm:train localarg ", 20, 200);
+        assert mod.candidates().isEmpty();
 
         ChatCompletionCore scroll = new ChatCompletionCore();
         scroll.update("/give player it", 15, 0);

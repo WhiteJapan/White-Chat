@@ -28,10 +28,12 @@ public final class ClientLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixin
         }
         if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
             return Arrays.asList("GuiChatMixin", "GuiOptionsMixin", "WhiteChatScreenMixin", "CommandTextColorMixin",
+                    "GuiChatEmojiMixin", "EmojiFontMixin",
                     "EditorScreenMixin", "TextFieldPreviewMixin",
-                    "SignEditorPreviewMixin", "SignTextPreviewMixin");
+                    "SignEditorPreviewMixin", "SignTextPreviewMixin", "ScreenTextInputMixin", "TextInputScreenChangeMixin");
         }
-        return Arrays.asList("GuiChatMixin", "GuiOptionsMixin", "WhiteChatScreenMixin", "CommandTextColorMixin");
+        return Arrays.asList("GuiChatMixin", "GuiOptionsMixin", "WhiteChatScreenMixin", "CommandTextColorMixin",
+                    "GuiChatEmojiMixin", "EmojiFontMixin");
     }
 
     @Override
@@ -52,7 +54,8 @@ public final class ClientLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixin
     @Override
     public void injectData(Map<String, Object> data) {
         if (FMLLaunchHandler.side().isClient() && data.get("mcLocation") instanceof File) {
-            WhiteChatSettings.setGameDirectory((File) data.get("mcLocation"));
+            File directory = (File) data.get("mcLocation");
+            WhiteChatSettings.setGameDirectory(directory);
         }
     }
 

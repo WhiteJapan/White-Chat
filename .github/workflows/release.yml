@@ -9,7 +9,7 @@ on:
       version:
         description: WhiteChat version
         required: true
-        default: '2.0'
+        default: '2.3'
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: write
     env:
-      VERSION: ${{ inputs.version || '2.0' }}
+      VERSION: ${{ inputs.version || '2.3' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,17 +63,12 @@ jobs:
         run: |
           tag="v$VERSION"
           asset="WhiteChat-1.7.10-$VERSION.jar"
-          old_asset="we-chat-suggestions-1.7.10-$VERSION.jar"
-          if release=$(gh release view "$tag" --json assets); then
-            if jq -e --arg name "$asset" 'any(.assets[]; .name == $name)' <<< "$release" > /dev/null; then
-              echo "$tag already has $asset"
-              exit 0
-            fi
-            asset_id=$(jq -er --arg name "$old_asset" '.assets[] | select(.name == $name) | .apiUrl | split("/") | last' <<< "$release")
-            [[ "$asset_id" =~ ^[0-9]+$ ]]
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -f "name=$asset" --jq .name
-            exit 0
+          if [[ "$VERSION" == "2.3" ]]; then
+            gh release create "$tag" "client/build/$asset" --target "$GITHUB_SHA" \
+              --title "WhiteChat $VERSION" --latest --notes-file docs/releases/2.3.md
+            gh release view "$tag" --json isDraft,isPrerelease,assets,body,url > "$RUNNER_TEMP/release.json"
+            jq -e --arg asset "$asset" '(.isDraft == false) and (.isPrerelease == false) and any(.assets[]; .name == $asset and .size > 0) and (.body | contains("日本語") and contains("English"))' "$RUNNER_TEMP/release.json"
+          else
+            gh release create "$tag" "client/build/$asset" --target "$GITHUB_SHA" \
+              --title "WhiteChat $VERSION" --notes "Minecraft 1.7.10 Forge 用クライアントMOD。UniMixins が必要です。 / Client mod for Minecraft 1.7.10 Forge. Requires UniMixins."
           fi
-          gh release create "$tag" "client/build/WhiteChat-1.7.10-$VERSION.jar" \
-            --target "$GITHUB_SHA" --title "WhiteChat $VERSION" \
-            --notes 'Minecraft 1.7.10 Forge client mod for command completion and Windows Japanese IME input. Requires UniMixins. Replace any older WE Chat Suggestions or standalone Japanese Chat Input JAR.'
