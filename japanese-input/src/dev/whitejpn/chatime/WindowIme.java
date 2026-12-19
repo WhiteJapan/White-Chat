@@ -8,6 +8,9 @@ import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.win32.StdCallLibrary;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import dev.whitejpn.wechat.SdlWindowAccess;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.function.Consumer;
@@ -48,23 +51,36 @@ public final class WindowIme {
     private final Controls controls = Native.load("comctl32", Controls.class);
     private final Imm imm = Native.load("imm32", Imm.class);
     private final User user = Native.load("user32", User.class);
-    private final Method displayImplementation;
+    interface WindowAccess {
+        long hwnd() throws ReflectiveOperationException;
+        <T> T run(Callable<T> operation) throws ReflectiveOperationException;
+        default Pointer recoverContext(Callable<Pointer> read) throws Exception { return null; }
+    }
+
+    private final WindowAccess access;
+    private final boolean sdl;
+    // CrossTie Beta1 redirects Method.invoke in attach() and shadows this exact field.
+    // Retain the real legacy reflection contract; SDL uses the owner-thread access path instead.
     private final Method getWindow;
+    private final Method displayImplementation;
+    private final ConcurrentLinkedQueue<String> commits = new ConcurrentLinkedQueue<>();
+    private static volatile boolean nativeSdlReady;
     private final SubclassProc callback = this::message;
     private final Consumer<String> accept;
     private final Memory caret = new Memory(28);
     private final Memory candidate = new Memory(32);
     private final Memory clientRect = new Memory(16);
     private final IntByReference conversion = new IntByReference();
-    private Pointer window;
+    private volatile Pointer window;
     private Pointer ownedContext;
     private Pointer suspendedWindow;
     private Pointer suspendedContext;
     private boolean warnedAboutContext;
+    private long nextContextProbe;
     private boolean nativeCaret;
-    private boolean composing;
-    private String preview = "";
-    private int previewCursor;
+    private volatile boolean composing;
+    private volatile String preview = "";
+    private volatile int previewCursor;
     private boolean closing;
     private char pendingHighSurrogate;
     private boolean reopenIme;
@@ -75,49 +91,136 @@ public final class WindowIme {
     private int inputRight;
 
     public WindowIme(Consumer<String> accept) throws ReflectiveOperationException {
+        this(accept, createAccess(), SdlWindowAccess.available());
+    }
+
+    WindowIme(Consumer<String> accept, WindowAccess access, boolean sdl) {
         this.accept = accept;
-        Class<?> display = Class.forName("org.lwjgl.opengl.Display");
-        displayImplementation = display.getDeclaredMethod("getImplementation");
-        displayImplementation.setAccessible(true);
-        Object implementation = displayImplementation.invoke(null);
-        getWindow = implementation.getClass().getDeclaredMethod("getHwnd");
-        getWindow.setAccessible(true);
+        this.access = access;
+        this.sdl = sdl;
+        if (access instanceof LegacyWindowAccess) {
+            LegacyWindowAccess legacy = (LegacyWindowAccess) access;
+            this.getWindow = legacy.getWindow;
+            this.displayImplementation = legacy.displayImplementation;
+        } else {
+            this.getWindow = null;
+            this.displayImplementation = null;
+        }
         caret.clear();
         caret.setInt(0, CFS_POINT);
         candidate.clear();
         candidate.setInt(4, CFS_EXCLUDE);
     }
 
+    private static WindowAccess createAccess() throws ReflectiveOperationException {
+        if (SdlWindowAccess.available()) {
+            return new WindowAccess() {
+                public long hwnd() throws ReflectiveOperationException { return SdlWindowAccess.hwndOnOwnerThread(); }
+                public <T> T run(Callable<T> operation) throws ReflectiveOperationException {
+                    return SdlWindowAccess.callOnWindowThread(operation);
+                }
+                public Pointer recoverContext(Callable<Pointer> read) throws Exception {
+                    return SdlWindowAccess.probeImeContext(read);
+                }
+            };
+        }
+        return new LegacyWindowAccess();
+    }
+
+    private static final class LegacyWindowAccess implements WindowAccess {
+        final Method displayImplementation;
+        final Method getWindow;
+
+        LegacyWindowAccess() throws ReflectiveOperationException {
+            Class<?> display = Class.forName("org.lwjgl.opengl.Display");
+            displayImplementation = display.getDeclaredMethod("getImplementation");
+            displayImplementation.setAccessible(true);
+            Object implementation = displayImplementation.invoke(null);
+            getWindow = implementation.getClass().getDeclaredMethod("getHwnd");
+            getWindow.setAccessible(true);
+        }
+
+        public long hwnd() throws ReflectiveOperationException {
+            return (Long) getWindow.invoke(displayImplementation.invoke(null));
+        }
+
+        public <T> T run(Callable<T> operation) throws ReflectiveOperationException {
+            try { return operation.call(); }
+            catch (ReflectiveOperationException e) { throw e; }
+            catch (Exception e) { throw new IllegalStateException(e); }
+        }
+    }
+
     public boolean attach() throws ReflectiveOperationException {
-        long hwnd = (Long) getWindow.invoke(displayImplementation.invoke(null));
+        // CrossTie can redirect these legacy invocations, but neither is reached on SDL.
+        if (!sdl && getWindow != null) {
+            return attachNative((Long) getWindow.invoke(displayImplementation.invoke(null)));
+        }
+        return access.run(() -> attachNative(access.hwnd()));
+    }
+
+    private boolean attachNative(long hwnd) {
         if (hwnd == 0) {
             return false;
         }
         Pointer next = new Pointer(hwnd);
         if (next.equals(window)) {
+            // SDL can discard the association when focus changes. Restore it if necessary.
+            if (sdl) ensureContext(next);
             return true;
         }
-        detach();
+        detachNative();
         if (!controls.SetWindowSubclass(next, callback, ZERO, ZERO)) {
             throw new IllegalStateException("Could not attach to the Minecraft window");
         }
         window = next;
+        nextContextProbe = 0;
         caretX = -1;
         caretY = -1;
         if (next.equals(user.GetFocus())) {
             createCaret(next);
         }
+        ensureContext(next);
+        if (sdl && !nativeSdlReady) {
+            nativeSdlReady = true;
+            LOGGER.info("WhiteChat native Windows IME window hook attached (SDL input stopped).");
+        }
+        return true;
+    }
+
+    private void ensureContext(Pointer next) {
         Pointer context = imm.ImmGetContext(next);
+        boolean recovered = context == null;
         if (context == null && next.equals(suspendedWindow)) {
             imm.ImmAssociateContext(next, suspendedContext);
             context = imm.ImmGetContext(next);
         }
         suspendedWindow = null;
         suspendedContext = null;
+        if (context == null && ownedContext != null) {
+            imm.ImmAssociateContext(next, ownedContext);
+            context = imm.ImmGetContext(next);
+        }
         if (context == null && imm.ImmAssociateContextEx(next, null, IACE_DEFAULT)) {
             context = imm.ImmGetContext(next);
         }
-        if (context == null) {
+        if (context == null && sdl && System.nanoTime() - nextContextProbe >= 0) {
+            nextContextProbe = System.nanoTime() + 5_000_000_000L;
+            try {
+                Pointer original = access.recoverContext(() -> {
+                    Pointer handle = imm.ImmGetContext(next);
+                    if (handle != null) imm.ImmReleaseContext(next, handle);
+                    return handle;
+                });
+                if (original != null) {
+                    imm.ImmAssociateContext(next, original);
+                    context = imm.ImmGetContext(next);
+                }
+            } catch (Exception failure) {
+                LOGGER.log(Level.WARNING, "Could not recover the existing Windows IME context", failure);
+            }
+        }
+        if (context == null && ownedContext == null) {
             ownedContext = imm.ImmCreateContext();
             if (ownedContext != null) {
                 imm.ImmAssociateContext(next, ownedContext);
@@ -130,17 +233,35 @@ public final class WindowIme {
         }
         if (context != null) {
             try {
-                if (reopenIme) {
-                    imm.ImmSetOpenStatus(context, true);
-                }
+                if (reopenIme && recovered) imm.ImmSetOpenStatus(context, true);
             } finally {
                 imm.ImmReleaseContext(next, context);
             }
         }
-        return true;
+    }
+
+    public static boolean nativeSdlReady() { return nativeSdlReady; }
+
+    public void drainCommits() {
+        for (String value; (value = commits.poll()) != null;) accept.accept(value);
+    }
+
+    private void emit(String value) {
+        if (sdl) commits.add(value);
+        else accept.accept(value);
     }
 
     public void detach() {
+        runUnchecked(() -> { detachNative(); return null; });
+        commits.clear();
+    }
+
+    private <T> T runUnchecked(Callable<T> operation) {
+        try { return access.run(operation); }
+        catch (ReflectiveOperationException e) { throw new IllegalStateException("Native IME window operation failed", e); }
+    }
+
+    private void detachNative() {
         Pointer hwnd = window;
         if (hwnd == null) {
             return;
@@ -167,7 +288,9 @@ public final class WindowIme {
             destroyOwnedContext();
             controls.RemoveWindowSubclass(hwnd, callback, ZERO);
             window = null;
+            if (sdl) nativeSdlReady = false;
             endComposition();
+            commits.clear();
             closing = false;
         }
     }
@@ -192,6 +315,10 @@ public final class WindowIme {
     }
 
     public String inputMode() {
+        return runUnchecked(this::inputModeNative);
+    }
+
+    private String inputModeNative() {
         if (window == null) {
             return null;
         }
@@ -219,6 +346,10 @@ public final class WindowIme {
     }
 
     public void position(int x, int y, int rowTop, int rowBottom, int guiWidth, int guiHeight) {
+        runUnchecked(() -> { positionNative(x, y, rowTop, rowBottom, guiWidth, guiHeight); return null; });
+    }
+
+    private void positionNative(int x, int y, int rowTop, int rowBottom, int guiWidth, int guiHeight) {
         if (window == null || guiWidth < 1 || guiHeight < 1 || !user.GetClientRect(window, clientRect)) {
             return;
         }
@@ -298,6 +429,8 @@ public final class WindowIme {
                     }
                     controls.RemoveWindowSubclass(hwnd, callback, id);
                     window = null;
+                    if (sdl) nativeSdlReady = false;
+                    commits.clear();
                     endComposition();
                     break;
                 case WM_KILLFOCUS:
@@ -305,6 +438,15 @@ public final class WindowIme {
                     endComposition();
                     break;
                 case WM_SETFOCUS:
+                    if (sdl) {
+                        Word result = controls.DefSubclassProc(hwnd, message, wParam, lParam);
+                        if (hwnd.equals(window)) {
+                            ensureContext(hwnd);
+                            createCaret(hwnd);
+                            positionComposition(hwnd);
+                        }
+                        return result;
+                    }
                     createCaret(hwnd);
                     positionComposition(hwnd);
                     break;
@@ -316,8 +458,14 @@ public final class WindowIme {
                     }
                     break;
                 case WM_CHAR:
-                    if (!closing && user.IsWindowUnicode(hwnd) && acceptPickerCharacter((char) wParam.intValue())) {
-                        return ZERO;
+                    if (!closing && user.IsWindowUnicode(hwnd)) {
+                        char character = (char) wParam.intValue();
+                        if (acceptPickerCharacter(character)) return ZERO;
+                        // SDL text-input is stopped; handle direct Unicode (e.g. Windows emoji picker).
+                        if (sdl && character >= 128 && !Character.isISOControl(character) && character != '\u00a7') {
+                            emit(String.valueOf(character));
+                            return ZERO;
+                        }
                     }
                     break;
                 case WM_UNICHAR:
@@ -327,16 +475,18 @@ public final class WindowIme {
                     }
                     if (!closing && Character.isSupplementaryCodePoint(code)) {
                         pendingHighSurrogate = 0;
-                        accept.accept(new String(Character.toChars(code)));
+                        emit(new String(Character.toChars(code)));
                         return ZERO;
                     }
                     break;
                 case WM_IME_ENDCOMPOSITION:
                     endComposition();
+                    if (sdl) return ZERO;
                     break;
                 case WM_IME_STARTCOMPOSITION:
                     composing = true;
                     positionComposition(hwnd);
+                    if (sdl) return ZERO;
                     break;
                 case WM_IME_SETCONTEXT:
                     if (!closing && wParam.intValue() != 0) {
@@ -352,7 +502,7 @@ public final class WindowIme {
                 case WM_IME_CHAR:
                     if (user.IsWindowUnicode(hwnd)) {
                         if (!closing) {
-                            accept.accept(String.valueOf((char) wParam.intValue()));
+                            emit(String.valueOf((char) wParam.intValue()));
                         }
                         return ZERO;
                     }
@@ -379,12 +529,12 @@ public final class WindowIme {
         pendingHighSurrogate = 0;
         if (Character.isLowSurrogate(character)) {
             if (high != 0) {
-                accept.accept(new String(new char[]{high, character}));
+                emit(new String(new char[]{high, character}));
             }
             return true;
         }
         if (character == '\u2764' || character == '\u2728' || character == '\ufe0f') {
-            accept.accept(String.valueOf(character));
+            emit(String.valueOf(character));
             return true;
         }
         return false;
@@ -429,7 +579,7 @@ public final class WindowIme {
                     preview = "";
                     previewCursor = 0;
                     if (!result.isEmpty()) {
-                        accept.accept(result);
+                        emit(result);
                     }
                     flags &= ~(GCS_RESULTSTR | GCS_RESULTCLAUSE | GCS_RESULTREADSTR | GCS_RESULTREADCLAUSE);
                 }

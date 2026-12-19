@@ -20,6 +20,8 @@ public abstract class WhiteChatScreenMixin implements WhiteChatScreen.Host {
 
     @Inject(method = "func_146280_a(Lnet/minecraft/client/Minecraft;II)V", at = @At("TAIL"), remap = false)
     private void whitechat$finishLayout(@Coerce Object minecraft, int width, int height, CallbackInfo ci) {
+        dev.whitejpn.wechat.WhiteChatSettings.load();
+        dev.whitejpn.wechat.SdlSessionControl.enforce();
         Object screen = this;
         if (screen instanceof OptionsBridge.Host) {
             ((OptionsBridge.Host) screen).whitechat$addOptionsButton();

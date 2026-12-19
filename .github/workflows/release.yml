@@ -9,7 +9,7 @@ on:
       version:
         description: WhiteChat version
         required: true
-        default: '2.3'
+        default: '3.0'
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: write
     env:
-      VERSION: ${{ inputs.version || '2.3' }}
+      VERSION: ${{ inputs.version || '3.0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,7 +63,12 @@ jobs:
         run: |
           tag="v$VERSION"
           asset="WhiteChat-1.7.10-$VERSION.jar"
-          if [[ "$VERSION" == "2.3" ]]; then
+          if [[ "$VERSION" == "3.0" ]]; then
+            gh release create "$tag" "client/build/$asset" --target "$GITHUB_SHA" \
+              --title "WhiteChat $VERSION" --prerelease --latest=false --notes-file docs/releases/3.0.md
+            gh release view "$tag" --json isDraft,isPrerelease,assets,body,url > "$RUNNER_TEMP/release.json"
+            jq -e --arg asset "$asset" '(.isDraft == false) and (.isPrerelease == true) and any(.assets[]; .name == $asset and .size > 0) and (.body | contains("日本語") and contains("English"))' "$RUNNER_TEMP/release.json"
+          elif [[ "$VERSION" == "2.3" ]]; then
             gh release create "$tag" "client/build/$asset" --target "$GITHUB_SHA" \
               --title "WhiteChat $VERSION" --latest --notes-file docs/releases/2.3.md
             gh release view "$tag" --json isDraft,isPrerelease,assets,body,url > "$RUNNER_TEMP/release.json"

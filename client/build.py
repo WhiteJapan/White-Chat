@@ -31,12 +31,12 @@ MIXIN_TARGETS = {
     "GuiOptions": ["func_73866_w_", "func_146284_a"],
     "GuiButton": ["field_146127_k", "field_146128_h", "field_146129_i", "field_146120_f", "field_146121_g"],
     "GuiIngame": ["func_146158_b"],
-    "GuiNewChat": ["func_146238_c", "func_146237_a", "func_146230_a", "func_146232_i", "func_146236_a"],
+    "GuiNewChat": ["func_146227_a", "func_146238_c", "func_146237_a", "func_146230_a", "func_146232_i", "func_146236_a"],
     "GuiTextField": ["func_146179_b", "func_146198_h", "func_146180_a", "func_146190_e", "field_146225_q",
-                     "func_146201_a", "func_146192_a", "func_146194_f", "func_146195_b", "func_146203_f"],
+                     "func_146201_a", "func_146191_b", "func_146192_a", "func_146194_f", "func_146195_b", "func_146203_f"],
     "FontRenderer": ["func_78256_a", "func_78269_a", "func_78276_b", "func_78263_a", "func_78282_e", "func_78261_a", "field_78288_b"],
     "Gui": ["func_73734_a", "func_73733_a"],
-    "net/minecraft/client/Minecraft": ["field_71456_v", "func_147108_a"],
+    "net/minecraft/client/Minecraft": ["field_71439_g", "field_71456_v", "func_147108_a", "func_71407_l"],
     "net/minecraft/client/renderer/EntityRenderer": ["func_78480_b"],
 }
 
@@ -119,6 +119,7 @@ def main():
     parser.add_argument("--minecraft", type=Path, help="Verify reflected and injected methods against the client JAR")
     parser.add_argument("--java8", type=Path, help="Run the Java 8 client tests")
     parser.add_argument("--twemoji-archive", type=Path, help="Use a local archive of the pinned Twemoji revision")
+    parser.add_argument("--version", help="Numeric WhiteChat version (defaults to version in the output filename)")
     parser.add_argument("--output", type=Path, default=ROOT / "build/WhiteChat-1.7.10-2.0.jar")
     args = parser.parse_args()
     target = args.output.resolve()
@@ -130,6 +131,11 @@ def main():
         work = Path(temporary)
         classes = work / "classes"
         stage_twemoji(classes, args.twemoji_archive)
+        version_match = re.fullmatch(r"WhiteChat-1\.7\.10-([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:-[A-Za-z0-9.-]+)?\.jar", target.name)
+        version = args.version or (version_match.group(1) if version_match else "")
+        if version and not re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}(?:\.[0-9]{1,9})?", version):
+            parser.error("Invalid WhiteChat version")
+        (classes / "META-INF" / "whitechat-version.txt").write_text(version + "\n", encoding="ascii")
         sources = list((ROOT / "src").rglob("*.java"))
         sources.extend(file for file in (IME_ROOT / "src").rglob("*.java")
                        if file.name != "ChatImeLoadingPlugin.java")
@@ -146,7 +152,7 @@ def main():
                 *map(str, sorted((ROOT / "test").rglob("*.java"))),
             ], check=True)
             subprocess.run([
-                str(args.java8.resolve()), "-ea", "-classpath", os.pathsep.join(map(str, (tests, classes, ROOT / "resources"))),
+                str(args.java8.resolve()), "-ea", "-classpath", os.pathsep.join(map(str, (tests, classes, ROOT / "resources", args.jna.resolve()))),
                 "dev.whitejpn.wechat.ClientCheck",
             ], check=True, timeout=30)
 

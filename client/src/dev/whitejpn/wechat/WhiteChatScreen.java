@@ -49,11 +49,13 @@ public final class WhiteChatScreen {
     private final String[] hex = new String[DEFAULT_COLORS.length];
     private final float[] hsv = new float[3];
     private boolean commandsOnly;
-    private enum Tab { APPEARANCE, HISTORY, EMOJI }
+    private enum Tab { APPEARANCE, HISTORY, EMOJI, INPUT, NOTIFICATIONS }
 
     private Tab activeTab = Tab.APPEARANCE;
     private boolean windowsEmoji;
     private boolean emojiCompletion;
+    private ImeProvider imeProvider;
+    private boolean updateNotifications;
     private int selected;
     private int originalColor;
     private boolean pickerOpen;
@@ -94,6 +96,8 @@ public final class WhiteChatScreen {
         commandsOnly = WhiteChatSettings.commandsOnly();
         windowsEmoji = WhiteChatSettings.windowsEmoji();
         emojiCompletion = WhiteChatSettings.emojiCompletion();
+        imeProvider = WhiteChatSettings.imeProvider();
+        updateNotifications = WhiteChatSettings.updateNotifications();
         updateHex();
         select(0);
     }
@@ -131,7 +135,11 @@ public final class WhiteChatScreen {
         tab(layout.tab(Tab.APPEARANCE), tr("外観", "Appearance"), activeTab == Tab.APPEARANCE, mouseX, mouseY);
         tab(layout.tab(Tab.HISTORY), tr("履歴", "History"), activeTab == Tab.HISTORY, mouseX, mouseY);
         tab(layout.tab(Tab.EMOJI), tr("絵文字", "Emoji"), activeTab == Tab.EMOJI, mouseX, mouseY);
+        tab(layout.tab(Tab.INPUT), tr("日本語入力", "Input"), activeTab == Tab.INPUT, mouseX, mouseY);
+        tab(layout.tab(Tab.NOTIFICATIONS), tr("\u901a\u77e5", "Notices"), activeTab == Tab.NOTIFICATIONS, mouseX, mouseY);
         switch (activeTab) {
+            case NOTIFICATIONS: drawNotifications(layout, mouseX, mouseY); break;
+            case INPUT: drawInput(layout, mouseX, mouseY); break;
             case HISTORY: drawHistory(layout, mouseX, mouseY); break;
             case EMOJI: drawEmoji(layout, mouseX, mouseY); break;
             default: drawAppearance(layout, mouseX, mouseY);
@@ -141,6 +149,17 @@ public final class WhiteChatScreen {
         if (pickerOpen) {
             drawPicker(layout, mouseX, mouseY);
         }
+    }
+
+    private void drawNotifications(Layout layout, int x, int y) {
+        section(layout.section, tr("\u30ea\u30ea\u30fc\u30b9\u901a\u77e5", "Release notifications"));
+        button(layout.emoji, updateNotifications
+                ? tr("\u66f4\u65b0\u901a\u77e5: \u30aa\u30f3", "Update notices: On")
+                : tr("\u66f4\u65b0\u901a\u77e5: \u30aa\u30d5", "Update notices: Off"), false, x, y);
+        label(tr("GitHub \u306e\u6b63\u5f0f\u30ea\u30ea\u30fc\u30b9\u3092\u78ba\u8a8d\u3057\u307e\u3059", "Checks public GitHub releases."),
+                layout.section.x, layout.emoji.y + 30, layout.section.w, MUTED);
+        label(tr("\u73fe\u5728\u306e\u30d0\u30fc\u30b8\u30e7\u30f3: ", "Installed version: ") + UpdateNotifier.version(),
+                layout.section.x, layout.emoji.y + 43, layout.section.w, TEXT);
     }
 
     private void drawAppearance(Layout layout, int mouseX, int mouseY) {
@@ -154,6 +173,39 @@ public final class WhiteChatScreen {
         }
         drawPreview(layout.preview);
         button(layout.reset, tr("初期色に戻す", "Reset colors"), false, mouseX, mouseY);
+    }
+
+    private ImeProvider[] inputChoices() {
+        java.util.List<ImeProvider> options = new java.util.ArrayList<>();
+        for (ImeProvider provider : ImeProvider.values()) {
+            if (provider.available(TomImeCompat.available(), SdlImeCompat.available())) options.add(provider);
+        }
+        return options.toArray(new ImeProvider[0]);
+    }
+
+    private void drawInput(Layout layout, int x, int y) {
+        section(layout.section, tr("日本語入力の提供元", "Japanese input provider"));
+        ImeProvider[] options = inputChoices();
+        for (int i = 0; i < options.length; i++) {
+            ImeProvider provider = options[i];
+            String name = provider == ImeProvider.WHITECHAT ? "WhiteChat"
+                    : provider == ImeProvider.TOM ? "TrainOperationManage (TOM)"
+                    : provider == ImeProvider.LWJGL3IFY ? "lwjgl3ify"
+                    : tr("日本語入力を無効化", "Disable Japanese input");
+            button(layout.inputOption(i), name, imeProvider == provider, x, y);
+        }
+        if (imeProvider == ImeProvider.TOM) {
+            label(tr("TOM の設定有効化に再起動が必要な場合があります", "TOM may need a restart after enabling."),
+                    layout.section.x, layout.section.y + 108, layout.section.w, MUTED);
+            if (SdlImeCompat.available()) label(tr("lwjgl3ify 併用は試験段階です", "TOM + lwjgl3ify: experimental."),
+                    layout.section.x, layout.section.y + 119, layout.section.w, MUTED);
+        } else if (imeProvider == ImeProvider.WHITECHAT && SdlImeCompat.available()) {
+            label(tr("WhiteChat \u72ec\u81ea Windows IME / SDL \u306e IME \u306f\u505c\u6b62", "WhiteChat native Windows IME; SDL IME off."),
+                    layout.section.x, layout.section.y + 108, layout.section.w, MUTED);
+        } else if (imeProvider.suppressSdl() && SdlImeCompat.failed()) {
+            label(tr("SDL の停止に失敗しました", "SDL session control failed."),
+                    layout.section.x, layout.section.y + 108, layout.section.w, MUTED);
+        }
     }
 
     private void drawEmoji(Layout layout, int mouseX, int mouseY) {
@@ -258,7 +310,7 @@ public final class WhiteChatScreen {
             }
         } else if (layout.done.has(x, y)) {
             if (dirty()) {
-                WhiteChatSettings.save(colors[0], colors[1], colors[2], colors[3], colors[4], commandsOnly, windowsEmoji, emojiCompletion);
+                WhiteChatSettings.save(colors[0], colors[1], colors[2], colors[3], colors[4], commandsOnly, windowsEmoji, emojiCompletion, imeProvider, updateNotifications);
             }
             close();
         } else if (layout.cancel.has(x, y)) {
@@ -269,6 +321,17 @@ public final class WhiteChatScreen {
             activeTab = Tab.HISTORY;
         } else if (layout.tab(Tab.EMOJI).has(x, y)) {
             activeTab = Tab.EMOJI;
+        } else if (layout.tab(Tab.INPUT).has(x, y)) {
+            activeTab = Tab.INPUT;
+        } else if (layout.tab(Tab.NOTIFICATIONS).has(x, y)) {
+            activeTab = Tab.NOTIFICATIONS;
+        } else if (activeTab == Tab.NOTIFICATIONS) {
+            if (layout.emoji.has(x, y)) updateNotifications = !updateNotifications;
+        } else if (activeTab == Tab.INPUT) {
+            ImeProvider[] options = inputChoices();
+            for (int i = 0; i < options.length; i++) {
+                if (layout.inputOption(i).has(x, y)) imeProvider = options[i];
+            }
         } else if (activeTab == Tab.HISTORY) {
             if (layout.historyToggle.has(x, y)) commandsOnly = !commandsOnly;
         } else if (activeTab == Tab.EMOJI) {
@@ -398,7 +461,9 @@ public final class WhiteChatScreen {
                 || colors[2] != WhiteChatSettings.accent() || colors[3] != WhiteChatSettings.candidateText()
                 || colors[4] != WhiteChatSettings.selectedText() || commandsOnly != WhiteChatSettings.commandsOnly()
                 || windowsEmoji != WhiteChatSettings.windowsEmoji()
-                || emojiCompletion != WhiteChatSettings.emojiCompletion();
+                || emojiCompletion != WhiteChatSettings.emojiCompletion()
+                || imeProvider != WhiteChatSettings.imeProvider()
+                || updateNotifications != WhiteChatSettings.updateNotifications();
     }
 
     private void updateHex() {
@@ -567,8 +632,12 @@ public final class WhiteChatScreen {
         private static final float TARGET_SCALE = 1.25f;
 
         final float scale;
-        final Box panel, section, preview, reset, cancel, done, historyToggle, emoji, emojiCompletion;
+        final Box panel, section, preview, reset, cancel, done, historyToggle, emoji, emojiCompletion, sdlToggle;
         final Box shade, editor, pickerTitle, square, hue, alpha, code, pickerPreview, pickerCancel, pickerDone;
+
+        Box inputOption(int index) {
+            return new Box(section.x, section.y + 17 + index * 22, section.w, 20);
+        }
 
         Layout(int screenWidth, int screenHeight, boolean scalingUnavailable) {
             scale = scalingUnavailable ? 1f : Math.max(1f, Math.min(TARGET_SCALE,
@@ -587,6 +656,7 @@ public final class WhiteChatScreen {
             preview = new Box(section.x + rowWidth + 12, top + 78, contentWidth - rowWidth - 12, 48);
             emoji = new Box(section.x, top + 66, contentWidth, 23);
             emojiCompletion = new Box(section.x, top + 93, contentWidth, 23);
+            sdlToggle = new Box(section.x, top + 120, contentWidth, 23);
             reset = new Box(section.x, top + 179, 83, 21);
             done = new Box(left + panelWidth - 103, top + 179, 91, 21);
             cancel = new Box(done.x - 73, done.y, 67, 21);
@@ -612,7 +682,7 @@ public final class WhiteChatScreen {
         }
 
         Box tab(Tab tab) {
-            int width = Math.min(76, (panel.w - 32) / 3);
+            int width = Math.min(76, (panel.w - 24 - 4 * (Tab.values().length - 1)) / Tab.values().length);
             return new Box(panel.x + 12 + tab.ordinal() * (width + 4), panel.y + 26, width, 18);
         }
 

@@ -24,6 +24,11 @@ public final class WhiteChatSettings {
     private static boolean windowsEmoji;
     private static boolean emojiCompletion = true;
     private static boolean loaded;
+    private static boolean updateNotifications = true;
+    static boolean updateNotifications() { return updateNotifications; }
+    private static ImeProvider imeProvider = ImeProvider.WHITECHAT;
+
+    static ImeProvider imeProvider() { return imeProvider; }
 
     private static final class Loaded {
         static final Configuration CONFIG = new Configuration(new File(gameDirectory, "config/WhiteChat.cfg"));
@@ -36,6 +41,16 @@ public final class WhiteChatSettings {
                 "Show emoji suggestions while typing a shortcode in chat.");
         static final Property WINDOWS_EMOJI = CONFIG.get("appearance", "windowsEmoji", false,
                 "Use the installed Segoe UI Emoji color glyphs when available.");
+        static final Property UPDATES = CONFIG.get("notifications", "updateNotifications", true,
+                "Check the public WhiteChat GitHub release once per hour while playing.");
+        static final Property PROVIDER = CONFIG.get("input", "imeProvider", "",
+                "Choose WHITECHAT, TOM, LWJGL3IFY or NONE. Empty migrates the previous switches.");
+        static final Property IME = CONFIG.get("input", "whiteChatIme", true,
+                "Enable WhiteChat Japanese input.");
+        static final Property TOM = TomImeCompat.available() ? CONFIG.get("input", "disableTomIme", true,
+                "Suppress TrainOperationManage Japanese input while WhiteChat is installed.") : null;
+        static final Property SDL = SdlImeCompat.available() ? CONFIG.get("input", "disableLwjgl3ifyIme", false,
+                "Stop lwjgl3ify native SDL IME sessions and use raw ASCII keyboard input.") : null;
         static final Property HISTORY = CONFIG.get("history", "commandsOnly", false,
                 "Skip ordinary chat when browsing sent history with the arrow keys.");
     }
@@ -87,14 +102,21 @@ public final class WhiteChatSettings {
     }
 
     static void save(int background, int selection, int accent, int candidateText, int selectedText,
-                     boolean commandsOnly, boolean windowsEmoji, boolean emojiCompletion) {
+                     boolean commandsOnly, boolean windowsEmoji, boolean emojiCompletion,
+                     ImeProvider provider, boolean updateNotifications) {
         Loaded.PANEL_COLOR.set(hex(background));
         Loaded.SELECTION_COLOR.set(hex(selection));
         Loaded.ACCENT_COLOR.set(hex(accent));
         Loaded.CANDIDATE_TEXT_COLOR.set(hex(candidateText));
         Loaded.SELECTED_TEXT_COLOR.set(hex(selectedText));
         Loaded.HISTORY.set(commandsOnly);
+        Loaded.UPDATES.set(updateNotifications);
         Loaded.WINDOWS_EMOJI.set(windowsEmoji);
+        Loaded.PROVIDER.set(provider.name());
+        Loaded.IME.set(provider.whiteChat());
+        if (Loaded.TOM != null) Loaded.TOM.set(provider.suppressTom());
+        if (Loaded.SDL != null) Loaded.SDL.set(provider.suppressSdl());
+        if (provider == ImeProvider.TOM) TomImeCompat.enableOwnSetting();
         Loaded.EMOJI_COMPLETION.set(emojiCompletion);
         readValues();
         if (Loaded.CONFIG.hasChanged()) {
@@ -113,8 +135,19 @@ public final class WhiteChatSettings {
         candidateText = parseColor(Loaded.CANDIDATE_TEXT_COLOR.getString(), CANDIDATE_TEXT);
         selectedText = parseColor(Loaded.SELECTED_TEXT_COLOR.getString(), SELECTED_TEXT);
         commandsOnly = Loaded.HISTORY.getBoolean();
+        updateNotifications = Loaded.UPDATES.getBoolean();
         windowsEmoji = Loaded.WINDOWS_EMOJI.getBoolean();
         emojiCompletion = Loaded.EMOJI_COMPLETION.getBoolean();
+        imeProvider = ImeProvider.resolve(Loaded.PROVIDER.getString(),
+                Loaded.IME.getBoolean(), Loaded.TOM == null || Loaded.TOM.getBoolean(),
+                Loaded.SDL == null || Loaded.SDL.getBoolean(), TomImeCompat.available(), SdlImeCompat.available());
+        // Release the previous owner before allowing the selected provider to attach.
+        dev.whitejpn.chatime.ChatInput.setEnabled(false);
+        TomImeCompat.suppress(true);
+        SdlImeCompat.suppress(imeProvider.suppressSdl());
+        TomImeCompat.suppress(imeProvider.suppressTom());
+        dev.whitejpn.chatime.ChatInput.setEnabled(imeProvider.whiteChat());
+        System.out.println("[WhiteChat] IME provider: " + imeProvider);
         loaded = true;
     }
 

@@ -27,13 +27,21 @@ public final class ClientLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixin
             return Collections.emptyList();
         }
         if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
-            return Arrays.asList("GuiChatMixin", "GuiOptionsMixin", "WhiteChatScreenMixin", "CommandTextColorMixin",
+            List<String> mixins = new java.util.ArrayList<>(Arrays.asList("GuiChatMixin", "GuiOptionsMixin", "WhiteChatScreenMixin", "CommandTextColorMixin",
                     "GuiChatEmojiMixin", "EmojiFontMixin",
                     "EditorScreenMixin", "TextFieldPreviewMixin",
-                    "SignEditorPreviewMixin", "SignTextPreviewMixin", "ScreenTextInputMixin", "TextInputScreenChangeMixin");
+                    "SignEditorPreviewMixin", "SignTextPreviewMixin", "ScreenTextInputMixin", "TextInputScreenChangeMixin", "SdlKeyboardTextMixin", "SdlSessionTickMixin", "UpdateNoticeMixin"));
+            ClassLoader loader = ClientLoadingPlugin.class.getClassLoader();
+            if (loader.getResource("me/eigenraven/lwjgl3ify/client/TextFieldHandler.class") != null) {
+                mixins.add("SdlNativeSessionMixin");
+                if (loader.getResource("com/trainop/management/ime/client/WindowsTextIme.class") != null) {
+                    mixins.add("TomSdlWindowMixin");
+                }
+            }
+            return mixins;
         }
         return Arrays.asList("GuiChatMixin", "GuiOptionsMixin", "WhiteChatScreenMixin", "CommandTextColorMixin",
-                    "GuiChatEmojiMixin", "EmojiFontMixin");
+                    "GuiChatEmojiMixin", "EmojiFontMixin", "UpdateNoticeMixin");
     }
 
     @Override
@@ -56,6 +64,9 @@ public final class ClientLoadingPlugin implements IFMLLoadingPlugin, IEarlyMixin
         if (FMLLaunchHandler.side().isClient() && data.get("mcLocation") instanceof File) {
             File directory = (File) data.get("mcLocation");
             WhiteChatSettings.setGameDirectory(directory);
+            if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
+                TomImeCompat.register();
+            }
         }
     }
 

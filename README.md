@@ -9,7 +9,7 @@ Command autocompletion and Japanese IME support for Minecraft 1.7.10 Forge.
 https://github.com/user-attachments/assets/ec62a0f4-9e6d-444d-95e4-15b7a8880d76
 
 
-[v2.3 の変更点 / Release notes](docs/releases/2.3.md)
+[v2.3 の変更点 / Release notes](docs/releases/2.3.md) · [v3.0 プレリリース / Prerelease](https://github.com/WhiteJapan/White-Chat/releases/tag/v3.0) · [v3.0 の変更点 / Release notes](docs/releases/3.0.md)
 
 ## 主な機能
 

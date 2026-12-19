@@ -2,6 +2,69 @@ package dev.whitejpn.wechat;
 
 public final class ClientCheck {
     public static void main(String[] args) throws java.io.IOException {
+        assert ReleaseInfo.newer("v2.3.10", "2.3.9");
+        assert ReleaseInfo.newer("3.0", "2.99.99");
+        assert !ReleaseInfo.newer("v2.3", "2.3.0");
+        assert !ReleaseInfo.newer("2.3", "2.3.8");
+        assert !ReleaseInfo.newer("2.3.9-beta", "2.3.8");
+        assert ReleaseInfo.of("v2.3.9", false, false).url().equals("https://github.com/WhiteJapan/White-Chat/releases/tag/v2.3.9");
+        assert ReleaseInfo.of("v2.3.9", true, false) == null;
+        assert ReleaseInfo.of("v2.3.9", false, true) == null;
+        assert ReleaseInfo.of("https://bad.example", false, false) == null;
+        try {
+            Class<?> windowIme = Class.forName("dev.whitejpn.chatime.WindowIme", false, ClientCheck.class.getClassLoader());
+            java.lang.reflect.Field shadow = windowIme.getDeclaredField("getWindow");
+            assert shadow.getType() == java.lang.reflect.Method.class;
+            assert java.lang.reflect.Modifier.isFinal(shadow.getModifiers());
+            assert windowIme.getDeclaredMethod("attach").getReturnType() == boolean.class;
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("CrossTie Beta1 WindowIme contract missing", failure);
+        }
+        assert TomImeCompat.isPrintableSdlKey('a', 0, 0x100);
+        assert TomImeCompat.isPrintableSdlKey(' ', 0, 0x100);
+        assert !TomImeCompat.isPrintableSdlKey('a', 0x100, 0x100);
+        assert !TomImeCompat.isPrintableSdlKey(13, 0, 0x100);
+        assert !TomImeCompat.rejectRawCharacter('a', 30); // no TOM native session
+        assert ImeProvider.resolve("", true, true, true, true, true) == ImeProvider.WHITECHAT;
+        assert ImeProvider.resolve("", false, false, true, true, true) == ImeProvider.TOM;
+        assert ImeProvider.resolve("", false, true, false, true, true) == ImeProvider.LWJGL3IFY;
+        assert ImeProvider.resolve("", false, true, true, true, true) == ImeProvider.NONE;
+        assert ImeProvider.resolve("TOM", true, true, false, false, true) == ImeProvider.NONE;
+        assert ImeProvider.resolve("LWJGL3IFY", true, true, false, true, false) == ImeProvider.NONE;
+        assert ImeProvider.WHITECHAT.whiteChat() && ImeProvider.WHITECHAT.suppressSdl() && ImeProvider.WHITECHAT.suppressTom();
+        assert !ImeProvider.TOM.whiteChat() && ImeProvider.TOM.suppressSdl() && !ImeProvider.TOM.suppressTom();
+        assert !ImeProvider.LWJGL3IFY.whiteChat() && !ImeProvider.LWJGL3IFY.suppressSdl() && ImeProvider.LWJGL3IFY.suppressTom();
+        assert !ImeProvider.NONE.whiteChat() && ImeProvider.NONE.suppressSdl() && ImeProvider.NONE.suppressTom();
+        assert KeyboardTextRestriction.rawText('A').equals("A");
+        assert KeyboardTextRestriction.rawText('/').equals("/");
+        assert KeyboardTextRestriction.rawText(' ').equals(" ");
+        assert KeyboardTextRestriction.rawText((char) 0x65e5).isEmpty();
+        assert KeyboardTextRestriction.rawText((char) 22).isEmpty();
+        KeyboardTextRestriction.setEnabled(true);
+        String japanese = "\u65e5\u672c\u8a9e";
+        assert KeyboardTextRestriction.filterWrite(japanese).equals(japanese); // programmatic text
+        KeyboardTextRestriction.Scope previous = KeyboardTextRestriction.enter('a');
+        try {
+            assert KeyboardTextRestriction.filterWrite("A" + japanese + "1").equals("A1");
+            assert KeyboardTextRestriction.filterWrite(japanese).isEmpty();
+            KeyboardTextRestriction.Scope nativeCommit = KeyboardTextRestriction.enterNativeCommit();
+            try { assert KeyboardTextRestriction.filterWrite(japanese).equals(japanese); }
+            finally { KeyboardTextRestriction.exit(nativeCommit); }
+            KeyboardTextRestriction.Scope paste = KeyboardTextRestriction.enter((char) 22);
+            try {
+                assert KeyboardTextRestriction.filterWrite(japanese).equals(japanese);
+                KeyboardTextRestriction.Scope nested = KeyboardTextRestriction.enter('v');
+                try { assert KeyboardTextRestriction.filterWrite(japanese).equals(japanese); }
+                finally { KeyboardTextRestriction.exit(nested); }
+            } finally { KeyboardTextRestriction.exit(paste); }
+            assert KeyboardTextRestriction.filterWrite(japanese).isEmpty();
+        } finally { KeyboardTextRestriction.exit(previous); }
+        assert KeyboardTextRestriction.filterWrite(japanese).equals(japanese);
+        KeyboardTextRestriction.setEnabled(false);
+        previous = KeyboardTextRestriction.enter('a');
+        try { assert KeyboardTextRestriction.filterWrite(japanese).equals(japanese); }
+        finally { KeyboardTextRestriction.exit(previous); }
+
 
         try (java.io.BufferedReader index = new java.io.BufferedReader(new java.io.InputStreamReader(
                 ClientCheck.class.getResourceAsStream("/META-INF/whitechat-emoji-index.txt"),

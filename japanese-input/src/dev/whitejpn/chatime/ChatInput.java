@@ -4,14 +4,26 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import dev.whitejpn.wechat.KeyboardTextRestriction;
+import dev.whitejpn.wechat.SdlWindowAccess;
+import dev.whitejpn.wechat.SdlSessionControl;
 
 public final class ChatInput {
     private static final Logger LOGGER = Logger.getLogger("JapaneseChatInput");
     private static WindowIme ime;
     private static ChatInput active;
+    private static boolean enabled = true;
+
+    public static void setEnabled(boolean value) {
+        if (enabled == value) return;
+        enabled = value;
+        if (!enabled) {
+            drawingScreen = null;
+            foundTextBox = false;
+            if (active != null) close(active.screen);
+        }
+    }
     private static boolean unavailable;
-    private static final boolean SDL_INPUT = ChatInput.class.getClassLoader()
-            .getResource("me/eigenraven/lwjgl3ify/client/TextFieldHandler.class") != null;
     private static Object drawingScreen;
     private static boolean foundTextBox;
 
@@ -125,13 +137,14 @@ public final class ChatInput {
     }
 
     public static void beginScreenDraw(Object screen) {
+        if (!enabled) return;
         drawingScreen = isBuiltInEditor(screen) ? null : screen;
         foundTextBox = false;
     }
 
     public static void observeTextBox(Object target) {
         Object screen = drawingScreen;
-        if (screen == null || foundTextBox || (!SDL_INPUT && unavailable)) {
+        if (screen == null || foundTextBox || unavailable) {
             return;
         }
         try {
@@ -139,37 +152,25 @@ public final class ChatInput {
                 return;
             }
             foundTextBox = true;
-            if (SDL_INPUT) {
-                SdlTextInput.focus(target);
-            } else {
-                update(screen, target);
-            }
+            update(screen, target);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-            if (SDL_INPUT) {
-                SdlTextInput.disable(failure);
-            } else if (!unavailable) {
-                disable(failure);
-            }
+            if (!unavailable) disable(failure);
         }
     }
 
     public static void endScreenDraw(Object screen) {
+        if (!enabled) return;
         drawingScreen = null;
         if (!foundTextBox) {
-            if (SDL_INPUT) {
-                SdlTextInput.clear();
-            } else if (active != null && active.screen == screen && active.genericTarget != null) {
+            if (active != null && active.screen == screen && active.genericTarget != null) {
                 close(screen);
             }
         }
     }
 
     public static void screenOpening() {
-        if (SDL_INPUT) {
-            SdlTextInput.clear();
-        } else if (active != null && active.genericTarget != null) {
-            close(active.screen);
-        }
+        if (!enabled) return;
+        if (active != null) close(active.screen);
     }
 
     private static boolean isBuiltInEditor(Object screen) {
@@ -182,11 +183,15 @@ public final class ChatInput {
     }
 
     public static void update(Object screen) {
+        if (!enabled) return;
         update(screen, null);
     }
 
     private static void update(Object screen, Object target) {
-        if (SDL_INPUT || unavailable) {
+        if (unavailable) return;
+        // Never attach the native Windows provider while the SDL IME is still running.
+        if (SdlWindowAccess.available() && !SdlSessionControl.rawKeyboard()) {
+            if (active != null) close(active.screen);
             return;
         }
         try {
@@ -230,6 +235,7 @@ public final class ChatInput {
         if (!attached) {
             return;
         }
+        ime.drainCommits();
         int guiWidth = width.getInt(screen);
         int guiHeight = height.getInt(screen);
         if (textBox == null) {
@@ -278,7 +284,7 @@ public final class ChatInput {
         String prefix = text.substring(0, start);
         String projected = prefix + composition + text.substring(end);
         int composedEnd = start + composition.length();
-        int caretIndex = start + ime.previewCursor();
+        int caretIndex = start + Math.max(0, Math.min(ime.previewCursor(), composition.length()));
         int left = Math.min(start, scroll);
         String beforeCaret = projected.substring(left, caretIndex);
         if (widthOf(beforeCaret) >= innerWidth) {
@@ -399,8 +405,15 @@ public final class ChatInput {
     }
 
     public static void textBoxLosingFocus(Object target) {
-        if (SDL_INPUT) {
-            SdlTextInput.beforeFocusLoss(target);
+        if (!enabled) return;
+        ChatInput editor = active;
+        try {
+            if (editor != null && editor.target() == target) {
+                tick();
+                close(editor.screen);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            disable(failure);
         }
     }
 
@@ -418,6 +431,7 @@ public final class ChatInput {
     }
 
     public static boolean interceptKey(Object screen, char character, int key) {
+        if (active != null && active.screen == screen) tick();
         if (!isComposing(screen)) {
             return false;
         }
@@ -455,15 +469,28 @@ public final class ChatInput {
         }
     }
 
+    /** Drain native commits on the Minecraft client thread, before vanilla key processing. */
+    public static void tick() {
+        if (!enabled || active == null || !active.attached || ime == null) return;
+        try {
+            ime.drainCommits();
+        } catch (RuntimeException | LinkageError failure) {
+            disable(failure);
+        }
+    }
+
     private static void insert(String text) {
         ChatInput editor = active;
         if (editor == null || !editor.attached || text.isEmpty()) {
             return;
         }
+        KeyboardTextRestriction.Scope scope = KeyboardTextRestriction.enterNativeCommit();
         try {
             editor.insertText(text);
         } catch (ReflectiveOperationException failure) {
             throw new IllegalStateException("Could not insert committed IME text", failure);
+        } finally {
+            KeyboardTextRestriction.exit(scope);
         }
     }
 
